@@ -1,12 +1,13 @@
 // @ts-check
 import eslint from "@eslint/js";
 import prettier from "eslint-plugin-prettier/recommended";
+import reactHooks from "eslint-plugin-react-hooks";
+import reactRefresh from "eslint-plugin-react-refresh";
 import { defineConfig } from "eslint/config";
-import svelte from "eslint-plugin-svelte";
-// typescript-eslint (and svelte-check) need TypeScript's JS API, which TS 7 doesn't ship.
-// package.json aliases `typescript` to @typescript/typescript6 for those tools, while the
-// root `tsc` comes from @typescript/native = TS 7. Drop the alias once typescript-eslint
-// supports the TS 7.1 API.
+// typescript-eslint needs TypeScript's JS API, which TS 7 doesn't ship. package.json aliases
+// `typescript` to @typescript/typescript6 for tools like this one, while `tsc` (bun run check)
+// comes from @typescript/native = TS 7. Drop the alias once typescript-eslint supports the
+// TS 7.1 API.
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
@@ -14,9 +15,10 @@ export default defineConfig(
         ignores: [
             // Rust build output
             "target/**",
-            // SvelteKit build output and generated files
+            // Dashboard build output
             "web/build/**",
-            "web/.svelte-kit/**",
+            // Generated from web/openapi.json (`just api`)
+            "web/src/api/schema.d.ts",
             // Local dev data dir
             ".dev/**",
             // Temporary compiled files
@@ -30,16 +32,9 @@ export default defineConfig(
     },
     eslint.configs.recommended,
     ...tseslint.configs.recommended,
-    ...svelte.configs.recommended,
     {
-        files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
-        languageOptions: {
-            parserOptions: {
-                // Lets `<script lang="ts">` be parsed as TypeScript
-                parser: tseslint.parser,
-                extraFileExtensions: [".svelte"],
-            },
-        },
+        files: ["web/**/*.{ts,tsx}"],
+        extends: [reactHooks.configs.flat.recommended, reactRefresh.configs.vite],
     },
     {
         languageOptions: {
@@ -125,7 +120,6 @@ export default defineConfig(
         },
     },
     prettier,
-    ...svelte.configs.prettier,
     {
         rules: {
             "brace-style": [
@@ -135,22 +129,6 @@ export default defineConfig(
                     allowSingleLine: true,
                 },
             ],
-        },
-    },
-    {
-        files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
-        rules: {
-            // TypeScript (svelte-check) already reports undefined names, and this rule doesn't know browser globals
-            "no-undef": "off",
-            // Rune-aware version: `let { a } = $props()` is a binding the compiler manages
-            "prefer-const": "off",
-            "svelte/prefer-const": "error",
-        },
-    },
-    {
-        rules: {
-            // The dashboard is served from the site root, so there is no base path to resolve
-            "svelte/no-navigation-without-resolve": "off",
         },
     },
 );

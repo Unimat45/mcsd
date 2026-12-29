@@ -12,6 +12,6 @@ export default {
     importOrderSeparation: true,
     importOrderSortSpecifiers: true,
     importOrderCaseInsensitive: true,
-    plugins: ["@trivago/prettier-plugin-sort-imports", "prettier-plugin-brace-style", "prettier-plugin-svelte", "prettier-plugin-merge"],
-    braceStyle: "stroustrup"
-}
+    plugins: ["@trivago/prettier-plugin-sort-imports", "prettier-plugin-brace-style", "prettier-plugin-merge"],
+    braceStyle: "stroustrup",
+};
