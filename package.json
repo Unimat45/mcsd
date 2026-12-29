@@ -1,6 +1,27 @@
 {
+    "workspaces": [
+        "./web"
+    ],
     "scripts": {
         "build": "cd web && bun run build; cd .. && cargo build -r",
-        "start": "./target/release/mcsd daemon"
+        "start": "./target/release/mcsd daemon",
+        "lint": "eslint . --cache",
+        "prettier:fix": "prettier --write \"**/*.{ts,tsx,js,jsx,mdx,css,html}\" --cache",
+        "prettier:check": "prettier --check \"**/*.{ts,tsx,js,jsx,mdx,css,html}\" --cache"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@trivago/prettier-plugin-sort-imports": "^7.0.0",
+        "@typescript/native": "npm:typescript@^7.1.2",
+        "eslint": "^10.17.0",
+        "eslint-config-prettier": "^10.2.0",
+        "eslint-plugin-prettier": "^5.5.7",
+        "eslint-plugin-react-hooks": "^7.1.1",
+        "eslint-plugin-react-refresh": "^0.5.8",
+        "prettier": "^3.10.3",
+        "prettier-plugin-brace-style": "^0.10.4",
+        "prettier-plugin-merge": "^0.10.2",
+        "typescript": "npm:@typescript/typescript6@^6.0.2",
+        "typescript-eslint": "^8.77.0"
     }
 }

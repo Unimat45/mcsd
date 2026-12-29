@@ -1,5 +1,4 @@
 /target
-/web/node_modules
-/web/.svelte-kit
+node_modules/
 /web/build
 /.dev

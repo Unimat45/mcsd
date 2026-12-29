@@ -1,0 +1,20 @@
+# Rust
+target/
+Cargo.lock
+
+# Dependencies
+node_modules/
+bun.lock
+
+# Build output and generated files
+web/build/
+web/.svelte-kit/
+
+# Local dev data dir (servers, worlds, logs)
+.dev/
+
+# Tool caches
+.eslintcache
+
+# Legacy lockfile / npm
+package-lock.json

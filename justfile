@@ -3,7 +3,8 @@
 # Dev recipes use ./.dev as data dir and port 8766, so they never touch your
 # real servers or clash with an installed daemon on 8765. Dev token: "dev".
 
-set windows-shell := ["cmd.exe", "/c"]
+[windows]
+set shell := ["cmd.exe", "/c"]
 
 dev_port := "8766"
 
@@ -14,15 +15,19 @@ export MCSD_URL := "http://127.0.0.1:" + dev_port
 default:
     @just --list --unsorted
 
-# Install the dashboard's npm dependencies (once, or after package changes)
-[working-directory('web')]
+# Install the dashboard's dependencies (once, or after package changes)
 install:
-    npm ci
+    bun install --frozen-lockfile
+
+# Regenerate web/openapi.json from the Rust API and the dashboard's TypeScript types from it
+api:
+    cargo run -q -- openapi > web/openapi.json
+    bun run --cwd web gen:api
 
 # Build the dashboard into web/build (embedded into the binary)
 [working-directory('web')]
 web:
-    npm run build
+    bun run build
 
 # Release binary with the dashboard embedded: target/release/mcsd
 build: web
@@ -35,13 +40,13 @@ dev: dev-config
 # Dashboard with hot reload on http://localhost:5173 (needs `just dev` running)
 [working-directory('web')]
 dev-web:
-    npm run dev
+    bun run dev
 
 # CLI against the dev daemon, e.g. `just cli ls` or `just cli logs survival -f`
 cli *args: dev-config
     @cargo run -q -- --data-dir .dev {{ args }}
 
-# Same gates as CI: svelte-check, clippy (warnings = errors), tests
+# Same gates as CI: tsc, clippy (warnings = errors), tests
 check: check-web
     cargo clippy --locked --all-targets -- -D warnings
     cargo test --locked
@@ -49,7 +54,7 @@ check: check-web
 [private]
 [working-directory('web')]
 check-web:
-    npm run check
+    bun run check
 
 # Rust unit tests only
 test:

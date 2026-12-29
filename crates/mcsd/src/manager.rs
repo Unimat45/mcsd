@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 pub const DEFAULT_PORT: u16 = 25565;
 pub const DEFAULT_MEMORY_MB: u32 = 2048;
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema)]
 pub struct CreateRequest {
     pub name: String,
     pub kind: Option<ServerKind>,
@@ -34,13 +34,15 @@ pub struct CreateRequest {
     pub start: bool,
     pub java_major: Option<u32>,
     pub java_path: Option<String>,
+    /// Force this Java feature version (see `ServerConfig::java_override`).
+    pub java_override: Option<u32>,
     #[serde(default)]
     pub jvm_args: Vec<String>,
     /// Custom servers: path (on the daemon's machine) of a jar to copy in.
     pub jar_source: Option<String>,
 }
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema)]
 pub struct UpdateRequest {
     pub version: Option<String>,
     pub memory_mb: Option<u32>,
@@ -52,6 +54,8 @@ pub struct UpdateRequest {
     /// Empty string clears the override.
     pub java_path: Option<String>,
     pub java_major: Option<u32>,
+    /// Force this Java feature version; 0 goes back to automatic.
+    pub java_override: Option<u32>,
 }
 
 /// How to change a server.properties file.
@@ -62,7 +66,7 @@ pub enum PropertiesEdit {
     Raw(String),
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct PropertiesView {
     /// The file exists on disk.
     pub exists: bool,
@@ -211,6 +215,7 @@ impl Manager {
             port,
             java_major: req.java_major,
             java_path: req.java_path.filter(|s| !s.trim().is_empty()),
+            java_override: req.java_override.filter(|&m| m > 0),
             jvm_args: req.jvm_args,
             jar: registry::default_jar(),
             autostart: req.autostart,
@@ -254,6 +259,13 @@ impl Manager {
         }
         if let Some(port) = req.port {
             self.check_port(port, name)?;
+        }
+        if let Some(m) = req.java_override
+            && m > 0
+            && cfg.kind != ServerKind::Custom
+            && let Some(needed) = cfg.java_major
+        {
+            crate::java::check_override(m, needed)?;
         }
         let version_changed = req.version.as_ref().is_some_and(|v| *v != cfg.version);
         if version_changed {
@@ -303,6 +315,9 @@ impl Manager {
             }
             if let Some(v) = req.java_major {
                 c.java_major = Some(v);
+            }
+            if let Some(v) = req.java_override {
+                c.java_override = Some(v).filter(|&m| m > 0);
             }
         });
         if !stopped {

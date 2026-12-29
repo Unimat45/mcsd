@@ -6,7 +6,7 @@ a single binary for Windows, Linux and macOS, with the dashboard embedded.
 
 ```
 crates/mcsd/   Rust daemon + CLI (tokio, axum)
-web/           SvelteKit dashboard (static SPA, embedded into the binary)
+web/           React dashboard (Vite + TanStack, embedded into the binary)
 ```
 
 ## Features
@@ -34,7 +34,7 @@ web/           SvelteKit dashboard (static SPA, embedded into the binary)
 ## Quick start
 
 ```sh
-cd web && npm install && npm run build && cd ..
+bun install && (cd web && bun run build)
 cargo build --release
 ./target/release/mcsd daemon                 # foreground; Ctrl+C stops servers gracefully
 ./target/release/mcsd dashboard              # prints the login token for http://127.0.0.1:8765
@@ -93,11 +93,12 @@ ssh -L 8765:127.0.0.1:8765 user@minecraft-host   # then open http://127.0.0.1:87
 Tasks are in the [justfile](justfile) (`cargo install just`, then `just` lists them):
 
 ```sh
-just install      # npm ci for the dashboard (once)
+just install      # bun install for the dashboard (once)
 just dev          # debug daemon on ./.dev, port 8766, token "dev" (your real servers are untouched)
 just dev-web      # dashboard with hot reload on http://localhost:5173 (proxies to the dev daemon)
 just cli ls       # CLI against the dev daemon
-just check        # svelte-check + clippy (warnings = errors) + tests, same as CI
+just check        # tsc + clippy (warnings = errors) + tests, same as CI
+just api          # regenerate web/openapi.json + TypeScript types after changing the HTTP API
 just build        # release binary with the dashboard embedded
 ```
 

@@ -8,7 +8,7 @@ use crate::paths::{Paths, write_atomic};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ServerKind {
     Vanilla,
@@ -42,7 +42,7 @@ impl std::fmt::Display for ServerKind {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, utoipa::ToSchema)]
 pub struct ServerConfig {
     pub name: String,
     pub kind: ServerKind,
@@ -51,30 +51,46 @@ pub struct ServerConfig {
     pub port: u16,
     /// Java feature version the server needs (resolved at install time).
     #[serde(default)]
+    #[schema(required = true)]
     pub java_major: Option<u32>,
     /// Explicit java binary; overrides automatic runtime selection.
     #[serde(default)]
+    #[schema(required = true)]
     pub java_path: Option<String>,
+    /// Run on exactly this Java feature version instead of the one the
+    /// Minecraft version asks for (downloaded if missing). `java_path` wins
+    /// over it. Unlike `java_major`, it survives reinstalls.
     #[serde(default)]
+    #[schema(required = true)]
+    pub java_override: Option<u32>,
+    #[serde(default)]
+    #[schema(required = true)]
     pub jvm_args: Vec<String>,
     #[serde(default = "default_jar")]
+    #[schema(required = true)]
     pub jar: String,
     /// Start when the daemon starts.
     #[serde(default)]
+    #[schema(required = true)]
     pub autostart: bool,
     /// Restart (with backoff) when the process crashes.
     #[serde(default = "yes")]
+    #[schema(required = true)]
     pub auto_restart: bool,
     /// Seconds to wait after sending `stop` before killing the process.
     #[serde(default = "default_stop_timeout")]
+    #[schema(required = true)]
     pub stop_timeout_secs: u64,
     #[serde(default)]
+    #[schema(required = true)]
     pub installed: bool,
     /// Was running when the daemon last shut down -> restarted on boot.
     #[serde(default)]
+    #[schema(required = true)]
     pub was_running: bool,
     /// PID of the last process, used to clean up orphans after a daemon crash.
     #[serde(default)]
+    #[schema(required = true)]
     pub last_pid: Option<u32>,
     pub created_at: i64,
 }

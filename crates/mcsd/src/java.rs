@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct JavaRuntime {
+    #[schema(value_type = String)]
     pub path: PathBuf,
     pub major: u32,
     pub version: String,
@@ -41,6 +42,30 @@ pub fn preferred_major(required: u32) -> u32 {
     }
 }
 
+/// Oldest Java we trust to run a server written for a *newer* runtime than it
+/// needs. Java is backwards compatible, but old Minecraft versions (and their
+/// mods) break on much newer JVMs, so below this only exact/LTS matches count.
+const NEWER_OK_FROM: u32 = 17;
+
+/// A server cannot run on a Java older than the one it was built for.
+pub fn check_override(chosen: u32, needed: u32) -> Result<()> {
+    if chosen < needed {
+        bail!("this server needs Java {needed} or newer, so Java {chosen} cannot run it");
+    }
+    Ok(())
+}
+
+/// Choose the runtime for a server that needs Java `required`: the exact
+/// version (or its LTS stand-in, see [`preferred_major`]) first, otherwise,
+/// for `required >= 17`, the oldest installed runtime that is newer. A server
+/// can never run on an older Java than it was built for.
+fn pick(list: Vec<JavaRuntime>, required: u32) -> Option<JavaRuntime> {
+    let pref = preferred_major(required);
+    list.into_iter()
+        .filter(|r| r.major == required || r.major == pref || (required >= NEWER_OK_FROM && r.major > required))
+        .min_by_key(|r| (r.major != required, r.major != pref, r.major, !r.managed))
+}
+
 impl Java {
     pub fn new(paths: Paths, client: reqwest::Client) -> Self {
         Self {
@@ -65,16 +90,20 @@ impl Java {
         list
     }
 
-    /// Best installed runtime for `required` (exact or LTS match), managed first.
+    /// Best installed runtime for `required` (see [`pick`]).
     pub async fn find(&self, required: u32) -> Option<JavaRuntime> {
-        let pref = preferred_major(required);
-        let list = self.list(false).await;
-        let mut matches: Vec<_> = list
-            .into_iter()
-            .filter(|r| r.major == required || r.major == pref)
-            .collect();
-        matches.sort_by_key(|r| (!r.managed, r.major != required));
-        matches.into_iter().next()
+        pick(self.list(false).await, required)
+    }
+
+    /// Path to a java binary of exactly this feature version, downloading it
+    /// if it is not installed (managed runtimes first).
+    pub async fn ensure_exact(&self, major: u32, log: &(dyn Fn(String) + Send + Sync)) -> Result<PathBuf> {
+        let mut found: Vec<_> = self.list(false).await.into_iter().filter(|r| r.major == major).collect();
+        found.sort_by_key(|r| !r.managed);
+        match found.into_iter().next() {
+            Some(rt) => Ok(rt.path),
+            None => Ok(self.install(major, log).await?.path),
+        }
     }
 
     /// Path to a java binary for `required`, downloading one if needed.
@@ -326,5 +355,53 @@ mod tests {
         assert_eq!(preferred_major(21), 21);
         assert_eq!(preferred_major(22), 25);
         assert_eq!(preferred_major(25), 25);
+    }
+
+    fn rt(major: u32, managed: bool) -> JavaRuntime {
+        JavaRuntime { path: PathBuf::from(format!("java{major}")), major, version: major.to_string(), managed }
+    }
+
+    fn picked(list: &[JavaRuntime], required: u32) -> Option<u32> {
+        pick(list.to_vec(), required).map(|r| r.major)
+    }
+
+    #[test]
+    fn override_cannot_be_older_than_required() {
+        assert!(check_override(21, 21).is_ok());
+        assert!(check_override(25, 21).is_ok());
+        assert!(check_override(17, 21).is_err());
+    }
+
+    #[test]
+    fn newer_java_runs_a_modern_server() {
+        assert_eq!(picked(&[rt(23, false)], 21), Some(23));
+    }
+
+    #[test]
+    fn older_java_never_runs_a_newer_server() {
+        assert_eq!(picked(&[rt(23, false), rt(21, true)], 25), None);
+    }
+
+    #[test]
+    fn exact_match_beats_newer() {
+        assert_eq!(picked(&[rt(23, false), rt(21, false), rt(25, true)], 21), Some(21));
+    }
+
+    #[test]
+    fn closest_newer_wins() {
+        assert_eq!(picked(&[rt(25, false), rt(23, false)], 21), Some(23));
+    }
+
+    #[test]
+    fn old_servers_keep_exact_matching() {
+        assert_eq!(picked(&[rt(23, false), rt(21, false)], 8), None);
+        assert_eq!(picked(&[rt(21, false)], 16), None);
+        assert_eq!(picked(&[rt(17, false)], 16), Some(17));
+    }
+
+    #[test]
+    fn managed_wins_a_tie() {
+        let list = [rt(21, false), rt(21, true)];
+        assert!(pick(list.to_vec(), 21).unwrap().managed);
     }
 }

@@ -1,0 +1,1463 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "mcsd",
+    "description": "HTTP API of the mcsd daemon. Every route except /api/health needs `Authorization: Bearer <token>`.",
+    "license": {
+      "name": "GPL-3.0-only",
+      "identifier": "GPL-3.0-only"
+    },
+    "version": "1"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Liveness probe; the only route that needs no token.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/java": {
+      "get": {
+        "summary": "Java runtimes found on this machine.",
+        "operationId": "list_java",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Rescan instead of using the cached list.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JavaRuntime"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/java/install": {
+      "post": {
+        "summary": "Download a Java runtime managed by mcsd.",
+        "operationId": "install_java",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JavaInstallBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JavaRuntime"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers": {
+      "get": {
+        "summary": "List all servers.",
+        "operationId": "list_servers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServerInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a server and install it in the background.",
+        "operationId": "create_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}": {
+      "get": {
+        "summary": "Details and live status of one server.",
+        "operationId": "get_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a server.",
+        "operationId": "delete_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "delete_files",
+            "in": "query",
+            "description": "Also delete the server directory (worlds included).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change a server's settings.",
+        "operationId": "update_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/command": {
+      "post": {
+        "summary": "Send a console command to the running server.",
+        "operationId": "send_command",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Sent"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/console": {
+      "get": {
+        "summary": "Console over a WebSocket (browsers pass the token as `?token=`). The server\nsends the backlog, then live lines, as text frames holding a `LogLine` JSON\nobject. Each text frame the client sends is run as a console command.",
+        "operationId": "console_ws",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/kill": {
+      "post": {
+        "summary": "Kill the process immediately.",
+        "operationId": "kill_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/logs": {
+      "get": {
+        "summary": "Recent console lines.",
+        "operationId": "get_logs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tail",
+            "in": "query",
+            "description": "Number of most recent lines (default 200, max 2000). Ignored with `after`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only lines with a `seq` greater than this.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogLine"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/properties": {
+      "get": {
+        "summary": "Read server.properties.",
+        "operationId": "get_properties",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertiesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace the whole file.",
+        "operationId": "put_properties",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertiesRaw"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertiesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change some keys, preserving the rest of the file (comments, order).",
+        "operationId": "patch_properties",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertiesPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertiesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/reinstall": {
+      "post": {
+        "summary": "Download and install the server jar again, in the background.",
+        "operationId": "reinstall_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/restart": {
+      "post": {
+        "summary": "Restart the server.",
+        "operationId": "restart_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "`false`: return immediately and let the operation run in the background\n(the dashboard polls status instead of holding a request open).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/start": {
+      "post": {
+        "summary": "Start the server.",
+        "operationId": "start_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "`false`: return immediately and let the operation run in the background\n(the dashboard polls status instead of holding a request open).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/stop": {
+      "post": {
+        "summary": "Stop gracefully (killed after the stop timeout) the server.",
+        "operationId": "stop_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "`false`: return immediately and let the operation run in the background\n(the dashboard polls status instead of holding a request open).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system": {
+      "get": {
+        "summary": "The machine the daemon runs on.",
+        "operationId": "system_info",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/versions/{kind}": {
+      "get": {
+        "summary": "Installable versions for a kind (`vanilla`, `paper`, `fabric`), newest first.",
+        "operationId": "list_versions",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "Server kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CommandBody": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "accept_eula": {
+            "type": "boolean"
+          },
+          "autostart": {
+            "type": "boolean"
+          },
+          "jar_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Custom servers: path (on the daemon's machine) of a jar to copy in."
+          },
+          "java_major": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "java_override": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Force this Java feature version (see `ServerConfig::java_override`).",
+            "minimum": 0
+          },
+          "java_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jvm_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServerKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "start": {
+            "type": "boolean",
+            "description": "Start the server as soon as the install finishes."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to the latest release for the kind."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "Body of every error response.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "version"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "JavaInstallBody": {
+        "type": "object",
+        "required": [
+          "major"
+        ],
+        "properties": {
+          "major": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "JavaRuntime": {
+        "type": "object",
+        "required": [
+          "path",
+          "major",
+          "version",
+          "managed"
+        ],
+        "properties": {
+          "major": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "Installed by mcsd under `<data>/java`."
+          },
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "LogLine": {
+        "type": "object",
+        "required": [
+          "seq",
+          "ts",
+          "stream",
+          "text"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Stream"
+          },
+          "text": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix epoch milliseconds."
+          }
+        }
+      },
+      "PropertiesPatch": {
+        "type": "object",
+        "properties": {
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PropertiesRaw": {
+        "type": "object",
+        "required": [
+          "raw"
+        ],
+        "properties": {
+          "raw": {
+            "type": "string"
+          }
+        }
+      },
+      "PropertiesView": {
+        "type": "object",
+        "required": [
+          "exists",
+          "generated",
+          "entries",
+          "raw",
+          "restart_required"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Property"
+            }
+          },
+          "exists": {
+            "type": "boolean",
+            "description": "The file exists on disk."
+          },
+          "generated": {
+            "type": "boolean",
+            "description": "Minecraft has written the full file (i.e. the server started at least\nonce), so the keys present are exactly the ones this version supports."
+          },
+          "raw": {
+            "type": "string"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "description": "The server is running: changes apply on the next restart."
+          }
+        }
+      },
+      "Property": {
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "ServerConfig": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "version",
+          "memory_mb",
+          "port",
+          "java_major",
+          "java_path",
+          "java_override",
+          "jvm_args",
+          "jar",
+          "autostart",
+          "auto_restart",
+          "stop_timeout_secs",
+          "installed",
+          "was_running",
+          "last_pid",
+          "created_at"
+        ],
+        "properties": {
+          "auto_restart": {
+            "type": "boolean",
+            "description": "Restart (with backoff) when the process crashes."
+          },
+          "autostart": {
+            "type": "boolean",
+            "description": "Start when the daemon starts."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "jar": {
+            "type": "string"
+          },
+          "java_major": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Java feature version the server needs (resolved at install time).",
+            "minimum": 0
+          },
+          "java_override": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Run on exactly this Java feature version instead of the one the\nMinecraft version asks for (downloaded if missing). `java_path` wins\nover it. Unlike `java_major`, it survives reinstalls.",
+            "minimum": 0
+          },
+          "java_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit java binary; overrides automatic runtime selection."
+          },
+          "jvm_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServerKind"
+          },
+          "last_pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "PID of the last process, used to clean up orphans after a daemon crash.",
+            "minimum": 0
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "stop_timeout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds to wait after sending `stop` before killing the process.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          },
+          "was_running": {
+            "type": "boolean",
+            "description": "Was running when the daemon last shut down -> restarted on boot."
+          }
+        }
+      },
+      "ServerInfo": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServerConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "status",
+              "pid",
+              "started_at",
+              "uptime_secs",
+              "players",
+              "cpu_percent",
+              "memory_bytes",
+              "restarts",
+              "last_error",
+              "last_exit",
+              "progress",
+              "dir"
+            ],
+            "properties": {
+              "cpu_percent": {
+                "type": "number",
+                "format": "float",
+                "description": "Percent of one core (like `top`): can exceed 100."
+              },
+              "dir": {
+                "type": "string"
+              },
+              "last_error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_exit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "memory_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "players": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "progress": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "restarts": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "started_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "status": {
+                "$ref": "#/components/schemas/Status"
+              },
+              "uptime_secs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "ServerKind": {
+        "type": "string",
+        "enum": [
+          "vanilla",
+          "paper",
+          "fabric",
+          "custom"
+        ]
+      },
+      "Status": {
+        "type": "string",
+        "enum": [
+          "stopped",
+          "installing",
+          "starting",
+          "running",
+          "stopping",
+          "crashed",
+          "error"
+        ]
+      },
+      "Stream": {
+        "type": "string",
+        "enum": [
+          "out",
+          "err",
+          "sys",
+          "in"
+        ]
+      },
+      "SystemInfo": {
+        "type": "object",
+        "required": [
+          "version",
+          "os",
+          "arch",
+          "data_dir",
+          "cpus",
+          "total_memory_bytes",
+          "available_memory_bytes"
+        ],
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "available_memory_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data_dir": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "total_memory_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateRequest": {
+        "type": "object",
+        "properties": {
+          "auto_restart": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "autostart": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "java_major": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "java_override": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Force this Java feature version; 0 goes back to automatic.",
+            "minimum": 0
+          },
+          "java_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty string clears the override."
+          },
+          "jvm_args": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "stop_timeout_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ]
+}

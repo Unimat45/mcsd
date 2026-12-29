@@ -85,6 +85,9 @@ pub enum Cmd {
     /// Install/uninstall mcsd as a system service (start at boot)
     #[command(subcommand)]
     Service(ServiceCmd),
+    /// Print the OpenAPI description of the HTTP API (generates the dashboard's types: `just api`)
+    #[command(hide = true)]
+    Openapi,
 }
 
 #[derive(Args)]
@@ -120,6 +123,9 @@ pub struct CreateArgs {
     /// Use this java binary instead of an auto-selected one
     #[arg(long)]
     pub java_path: Option<String>,
+    /// Run on exactly this Java version (downloaded if missing), whatever the Minecraft version asks for
+    #[arg(long)]
+    pub java: Option<u32>,
 }
 
 #[derive(Args)]
@@ -147,6 +153,9 @@ pub struct SetArgs {
     pub java_path: Option<String>,
     #[arg(long)]
     pub java_major: Option<u32>,
+    /// Run on exactly this Java version (0 = automatic)
+    #[arg(long)]
+    pub java: Option<u32>,
 }
 
 #[derive(Subcommand)]
@@ -248,7 +257,7 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
                 "name": a.name, "kind": a.kind.to_ascii_lowercase(), "version": a.version,
                 "memory_mb": a.memory, "port": a.port, "accept_eula": true,
                 "autostart": a.autostart, "start": a.start, "java_major": a.java_major,
-                "java_path": a.java_path, "jar_source": jar_source,
+                "java_path": a.java_path, "java_override": a.java, "jar_source": jar_source,
             });
             let s = c.post("/servers", body).await?;
             println!(
@@ -302,6 +311,7 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
             put("jvm_args", json!(a.jvm_args));
             put("java_path", json!(a.java_path));
             put("java_major", json!(a.java_major));
+            put("java_override", json!(a.java));
             if body.is_empty() {
                 bail!("nothing to change (see `mcsd set --help`)");
             }
@@ -331,7 +341,7 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
             let r = c.post("/java/install", json!({ "major": major })).await?;
             println!("Installed {} at {}", r["version"].as_str().unwrap_or_default(), r["path"].as_str().unwrap_or_default());
         }
-        Cmd::Daemon { .. } | Cmd::Service(_) | Cmd::Dashboard => unreachable!("handled in main"),
+        Cmd::Daemon { .. } | Cmd::Service(_) | Cmd::Dashboard | Cmd::Openapi => unreachable!("handled in main"),
     }
     Ok(())
 }
@@ -462,7 +472,12 @@ fn print_info(s: &Value) {
     println!("  memory:       {} / {} MB (process / heap)", megabytes(s["memory_bytes"].as_u64().unwrap_or(0)), field("memory_mb"));
     println!("  players:      {}", s["players"].as_array().map(|p| p.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|x| !x.is_empty()).unwrap_or("-".into()));
     println!("  uptime:       {}", human_secs(s["uptime_secs"].as_i64()));
-    println!("  java:         {} (path: {})", field("java_major"), field("java_path"));
+    println!(
+        "  java:         {} (forced: {}, path: {})",
+        field("java_major"),
+        field("java_override"),
+        field("java_path")
+    );
     println!("  autostart:    {}   auto_restart: {}", field("autostart"), field("auto_restart"));
     println!("  directory:    {}", field("dir"));
     if !s["last_error"].is_null() {

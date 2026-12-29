@@ -20,7 +20,7 @@ enum Line {
     Entry { key: String, value: String, raw: String },
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
 pub struct Property {
     pub key: String,
     pub value: String,

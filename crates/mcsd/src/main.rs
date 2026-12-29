@@ -36,6 +36,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
+    if let Cmd::Openapi = cli.cmd {
+        println!("{}", api::openapi().to_pretty_json()?);
+        return Ok(());
+    }
     let paths = Paths::resolve(cli.data_dir)?;
     match cli.cmd {
         Cmd::Daemon { bind } => {
