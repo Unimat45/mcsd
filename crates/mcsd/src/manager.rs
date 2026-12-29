@@ -1,6 +1,7 @@
 //! Owns all instances: registry persistence, creation/removal, boot and
 //! graceful shutdown, resource sampling.
 
+use crate::config::ProxyConfig;
 use crate::instance::{Ctx, Instance, Status};
 use crate::paths::Paths;
 use crate::procutil;
@@ -40,6 +41,11 @@ pub struct CreateRequest {
     pub jvm_args: Vec<String>,
     /// Custom servers: path (on the daemon's machine) of a jar to copy in.
     pub jar_source: Option<String>,
+    /// Extra hostnames the proxy routes to this server.
+    #[serde(default)]
+    pub hostnames: Vec<String>,
+    /// Defaults to on for Paper, off otherwise.
+    pub proxy_protocol: Option<bool>,
 }
 
 #[derive(Deserialize, Debug, Default, utoipa::ToSchema)]
@@ -56,6 +62,9 @@ pub struct UpdateRequest {
     pub java_major: Option<u32>,
     /// Force this Java feature version; 0 goes back to automatic.
     pub java_override: Option<u32>,
+    /// Replaces the list; empty clears it.
+    pub hostnames: Option<Vec<String>>,
+    pub proxy_protocol: Option<bool>,
 }
 
 /// How to change a server.properties file.
@@ -88,9 +97,9 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub async fn load(paths: Paths, http: reqwest::Client) -> Result<Arc<Self>> {
+    pub async fn load(paths: Paths, http: reqwest::Client, proxy: Option<ProxyConfig>) -> Result<Arc<Self>> {
         let (persist_tx, mut persist_rx) = mpsc::unbounded_channel();
-        let ctx = Arc::new(Ctx::new(paths, http, persist_tx));
+        let ctx = Arc::new(Ctx::new(paths, http, proxy, persist_tx));
         let mut map = BTreeMap::new();
         for cfg in registry::load(&ctx.paths)? {
             map.insert(cfg.name.clone(), Instance::new(ctx.clone(), cfg));
@@ -134,6 +143,7 @@ impl Manager {
     /// Clean up after a previous crash, then start servers that were running
     /// at shutdown (or are marked autostart).
     pub async fn boot(self: &Arc<Self>) {
+        self.move_off_proxy_port().await;
         for inst in self.list() {
             let cfg = inst.config();
             if let Some(pid) = cfg.last_pid {
@@ -206,6 +216,9 @@ impl Manager {
         if memory_mb < 256 {
             bail!("memory must be at least 256 MB");
         }
+        let hostnames = self.check_hostnames(req.hostnames, &req.name)?;
+        let proxy_protocol = req.proxy_protocol.unwrap_or(kind == ServerKind::Paper);
+        check_proxy_protocol(kind, proxy_protocol)?;
 
         let cfg = ServerConfig {
             name: req.name.clone(),
@@ -221,6 +234,8 @@ impl Manager {
             autostart: req.autostart,
             auto_restart: true,
             stop_timeout_secs: registry::default_stop_timeout(),
+            hostnames,
+            proxy_protocol,
             installed: false,
             was_running: false,
             last_pid: None,
@@ -259,6 +274,10 @@ impl Manager {
         }
         if let Some(port) = req.port {
             self.check_port(port, name)?;
+        }
+        let hostnames = req.hostnames.map(|h| self.check_hostnames(h, name)).transpose()?;
+        if let Some(on) = req.proxy_protocol {
+            check_proxy_protocol(cfg.kind, on)?;
         }
         if let Some(m) = req.java_override
             && m > 0
@@ -318,6 +337,12 @@ impl Manager {
             }
             if let Some(v) = req.java_override {
                 c.java_override = Some(v).filter(|&m| m > 0);
+            }
+            if let Some(v) = hostnames {
+                c.hostnames = v;
+            }
+            if let Some(v) = req.proxy_protocol {
+                c.proxy_protocol = v;
             }
         });
         if !stopped {
@@ -423,8 +448,14 @@ impl Manager {
         Ok(())
     }
 
+    /// The port the Minecraft proxy listens on, when it is enabled.
+    fn proxy_port(&self) -> Option<u16> {
+        self.ctx.proxy.as_ref().and_then(ProxyConfig::port)
+    }
+
     fn free_port(&self) -> u16 {
-        let used: Vec<u16> = self.list().iter().map(|i| i.config().port).collect();
+        let mut used: Vec<u16> = self.list().iter().map(|i| i.config().port).collect();
+        used.extend(self.proxy_port());
         (DEFAULT_PORT..u16::MAX).find(|p| !used.contains(p)).unwrap_or(DEFAULT_PORT)
     }
 
@@ -432,10 +463,64 @@ impl Manager {
         if port < 1024 {
             bail!("port {port} is privileged; use 1024-65535");
         }
+        if self.proxy_port() == Some(port) {
+            bail!("port {port} is the mcsd proxy's port; players join through it, so give the server another one");
+        }
         if let Some(other) = self.list().iter().find(|i| i.name != owner && i.config().port == port) {
             bail!("port {port} is already used by server '{}'", other.name);
         }
         Ok(())
+    }
+
+    /// Validate and normalise hostnames; each may belong to one server only.
+    fn check_hostnames(&self, list: Vec<String>, owner: &str) -> Result<Vec<String>> {
+        let list = registry::normalize_hostnames(list)?;
+        for inst in self.list() {
+            if inst.name == owner {
+                continue;
+            }
+            if let Some(h) = inst.config().hostnames.iter().find(|h| list.contains(h)) {
+                bail!("hostname '{h}' is already used by server '{}'", inst.name);
+            }
+        }
+        Ok(list)
+    }
+
+    /// Enabling the proxy on an existing install: a server sitting on its
+    /// port (usually 25565) moves to a free one before anything starts.
+    async fn move_off_proxy_port(&self) {
+        let Some(proxy_port) = self.proxy_port() else { return };
+        for inst in self.list() {
+            if inst.config().port != proxy_port {
+                continue;
+            }
+            let port = self.free_port();
+            if inst.dir().exists() {
+                let _g = self.props_lock.lock().await;
+                let file = inst.dir().join(properties::FILE_NAME);
+                if let Err(e) = properties::set_in_file(&file, "server-port", &port.to_string()) {
+                    tracing::error!(server = %inst.name, "cannot move off the proxy port: {e:#}");
+                    continue;
+                }
+            }
+            inst.update_config(|c| c.port = port);
+            let msg = format!("Moved to port {port}: the mcsd proxy now listens on {proxy_port} and routes players here.");
+            tracing::warn!(server = %inst.name, "{msg}");
+            inst.sys(msg);
+        }
+    }
+
+    /// The server a player's connection goes to, from the hostname they typed.
+    pub fn route(&self, host: &str) -> Option<Arc<Instance>> {
+        let proxy = self.ctx.proxy.as_ref()?;
+        let servers = self.instances.read().unwrap();
+        let name = crate::proxy::route(
+            host,
+            servers.values().map(|i| (i.name.clone(), i.config().hostnames)),
+            &proxy.domain(),
+            proxy.default_server.trim(),
+        )?;
+        servers.get(&name).cloned()
     }
 
     /// Sample CPU/memory of running servers every 2 seconds.
@@ -473,4 +558,11 @@ impl Manager {
             }
         });
     }
+}
+
+fn check_proxy_protocol(kind: ServerKind, on: bool) -> Result<()> {
+    if on && kind == ServerKind::Vanilla {
+        bail!("vanilla servers can't read the PROXY protocol; use Paper, or Fabric with a proxy-protocol mod");
+    }
+    Ok(())
 }

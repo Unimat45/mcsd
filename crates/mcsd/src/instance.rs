@@ -9,6 +9,7 @@
 //! A server stops by getting `stop` on stdin, which saves the world. Signals
 //! are only a fallback because they don't behave the same on every OS.
 
+use crate::config::ProxyConfig;
 use crate::download;
 use crate::java::{self, Java};
 use crate::logbuf::{self, LogBuffer, LogLine, RotatingFile, Stream};
@@ -17,6 +18,7 @@ use crate::paths::Paths;
 use crate::procutil;
 use crate::properties;
 use crate::providers::Providers;
+use crate::proxy;
 use crate::registry::{ServerConfig, ServerKind};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -42,16 +44,24 @@ pub struct Ctx {
     pub http: reqwest::Client,
     pub providers: Providers,
     pub java: Java,
+    /// The Minecraft proxy's settings, when it is enabled.
+    pub proxy: Option<ProxyConfig>,
     persist_tx: mpsc::UnboundedSender<()>,
 }
 
 impl Ctx {
-    pub fn new(paths: Paths, http: reqwest::Client, persist_tx: mpsc::UnboundedSender<()>) -> Self {
+    pub fn new(
+        paths: Paths,
+        http: reqwest::Client,
+        proxy: Option<ProxyConfig>,
+        persist_tx: mpsc::UnboundedSender<()>,
+    ) -> Self {
         Self {
             providers: Providers::new(http.clone()),
             java: Java::new(paths.clone(), http.clone()),
             paths,
             http,
+            proxy,
             persist_tx,
         }
     }
@@ -140,6 +150,9 @@ pub struct ServerInfo {
     #[schema(required = true)]
     pub progress: Option<String>,
     pub dir: String,
+    /// Hostnames players can join through the proxy (empty when it is off,
+    /// or when only the first-label rule applies).
+    pub addresses: Vec<String>,
 }
 
 pub struct Instance {
@@ -223,6 +236,10 @@ impl Instance {
 
     pub fn info(&self) -> ServerInfo {
         let config = self.config();
+        let addresses = match &self.ctx.proxy {
+            Some(p) => proxy::addresses(p, &config),
+            None => vec![],
+        };
         let status = self.status();
         let rt = self.rt.lock().unwrap();
         ServerInfo {
@@ -239,6 +256,7 @@ impl Instance {
             last_exit: rt.last_exit.clone(),
             progress: rt.progress.clone(),
             dir: self.dir().display().to_string(),
+            addresses,
         }
     }
 
@@ -573,6 +591,13 @@ impl Instance {
         let dir = self.dir();
         if !dir.join(&cfg.jar).is_file() {
             bail!("server jar {} is missing (reinstall the server)", dir.join(&cfg.jar).display());
+        }
+        // The server must expect the PROXY header exactly when the proxy sends one.
+        let proxy_protocol = self.ctx.proxy.is_some() && cfg.proxy_protocol;
+        match proxy::sync_paper_config(&dir, cfg.kind, proxy_protocol) {
+            Ok(Some(msg)) => self.sys(msg),
+            Ok(None) => {}
+            Err(e) => self.sys(format!("Could not update Paper's PROXY protocol setting: {e:#}")),
         }
 
         let mut args = vec![

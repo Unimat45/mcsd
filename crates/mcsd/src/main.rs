@@ -12,6 +12,7 @@ mod paths;
 mod procutil;
 mod properties;
 mod providers;
+mod proxy;
 mod registry;
 mod service;
 mod web;

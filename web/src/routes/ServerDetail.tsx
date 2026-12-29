@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, client, type ServerInfo, unwrap } from "~/api/client";
-import { cacheServer, serverQuery, versionsQuery } from "~/api/queries";
+import { cacheServer, serverQuery, systemQuery, versionsQuery } from "~/api/queries";
 import { Console } from "~/components/Console";
 import { JavaSelect } from "~/components/JavaSelect";
 import { PropertiesEditor } from "~/components/PropertiesEditor";
@@ -29,6 +29,8 @@ interface Form {
     jvm_args: string;
     java_path: string;
     java_override: string;
+    hostnames: string;
+    proxy_protocol: boolean;
 }
 
 const toForm = (s: ServerInfo): Form => ({
@@ -41,6 +43,8 @@ const toForm = (s: ServerInfo): Form => ({
     jvm_args: s.jvm_args.join("\n"),
     java_path: s.java_path ?? "",
     java_override: s.java_override ? String(s.java_override) : "",
+    hostnames: s.hostnames.join("\n"),
+    proxy_protocol: s.proxy_protocol,
 });
 
 /** Keyed by server name, so every server gets fresh state (tab, settings form, console). */
@@ -52,6 +56,7 @@ function ServerView({ name }: { name: string }) {
     const qc = useQueryClient();
     const navigate = useNavigate();
     const { data: server, error } = useQuery(serverQuery(name));
+    const proxy = useQuery(systemQuery()).data?.proxy;
 
     const [tab, setTab] = useState<Tab>("console");
     const [form, setForm] = useState<Form | null>(null);
@@ -98,6 +103,11 @@ function ServerView({ name }: { name: string }) {
                             .filter(Boolean),
                         java_path: f.java_path,
                         java_override: Number(f.java_override) || 0,
+                        hostnames: f.hostnames
+                            .split("\n")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        proxy_protocol: f.proxy_protocol,
                     },
                 }),
             ),
@@ -193,6 +203,17 @@ function ServerView({ name }: { name: string }) {
                     <p className="mt-1 text-sm text-zinc-400 capitalize">
                         {server.kind} {server.version} · port {server.port} · Java {server.java_major ?? "?"}
                     </p>
+                    {server.addresses.length > 0 && (
+                        <p className="mt-1 text-sm text-zinc-400">
+                            Join at{" "}
+                            {server.addresses.map((a, i) => (
+                                <span key={a}>
+                                    {i > 0 && ", "}
+                                    <code className="text-zinc-200">{a}</code>
+                                </span>
+                            ))}
+                        </p>
+                    )}
                 </div>
                 <ServerActions server={server} />
             </div>
@@ -373,6 +394,46 @@ function ServerView({ name }: { name: string }) {
                                 placeholder="-XX:+UseG1GC"
                             />
                         </div>
+                        <div>
+                            <label className="label" htmlFor="hosts">
+                                Extra hostnames (one per line)
+                            </label>
+                            <textarea
+                                id="hosts"
+                                className="input h-20 font-mono"
+                                value={form.hostnames}
+                                onChange={(e) => field("hostnames", e.target.value)}
+                                placeholder="play.example.com"
+                            />
+                            <p className="mt-1 text-xs text-zinc-500">
+                                {proxy?.enabled
+                                    ? `Players joining on port ${proxy.bind.split(":").pop() ?? ""} with one of these names reach this server, as do those using ${
+                                          proxy.domain
+                                              ? `${server.name}.${proxy.domain}`
+                                              : `${server.name}.<any domain>`
+                                      }.`
+                                    : "The Minecraft proxy is off: enable [proxy] in config.toml to route players by hostname."}
+                            </p>
+                        </div>
+                        <label className="flex items-start gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5 accent-emerald-500"
+                                checked={form.proxy_protocol}
+                                onChange={(e) => field("proxy_protocol", e.target.checked)}
+                                disabled={server.kind === "vanilla"}
+                            />
+                            <span>
+                                Pass real player IPs (PROXY protocol)
+                                <span className="block text-xs text-zinc-500">
+                                    {server.kind === "paper"
+                                        ? "mcsd sets it up in Paper's config on the next start."
+                                        : server.kind === "vanilla"
+                                          ? "Vanilla servers don't support it."
+                                          : "The server must support it (Fabric: a mod), or players can't join."}
+                                </span>
+                            </span>
+                        </label>
                         <div className="flex flex-wrap gap-6 text-sm">
                             <label className="flex items-center gap-2">
                                 <input

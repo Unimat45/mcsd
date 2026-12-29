@@ -30,6 +30,8 @@ web/           React dashboard (Vite + TanStack, embedded into the binary)
   buffer of 2000 lines. The dashboard backfills from the buffer, then streams
   over WebSocket.
 - **Service install**: systemd (user or system), launchd, or Windows service.
+- **One port for every server**: a built-in proxy on 25565 sends each player
+  to the right server by the hostname they typed (see below).
 
 ## Quick start
 
@@ -68,11 +70,59 @@ Defaults to the OS app-data dir. Override it with `--data-dir` or `MCSD_HOME`.
 
 Inside it:
 
-- `config.toml`: listen address and API token
+- `config.toml`: listen address, API token and `[proxy]` settings
 - `servers.json`: the registry
 - `servers/<name>/`: server files
 - `logs/`
 - `java/`: runtimes downloaded by mcsd
+
+## One port, many servers (proxy)
+
+A Minecraft client sends the address the player typed as the very first
+thing on every connection. mcsd listens on one port (25565 by default), reads
+that address, and passes the connection to the matching server, which runs on
+its own internal port. After that first packet the proxy only copies bytes,
+so online-mode, encryption and mods work as usual. Java Edition only: Bedrock
+doesn't send a hostname.
+
+```toml
+# config.toml (restart the daemon after editing)
+[proxy]
+enabled = true
+bind = "0.0.0.0:25565"
+domain = "mc.example.com"   # survival.mc.example.com -> server "survival"
+default_server = "lobby"    # bare IPs and unknown names ("" = the only server, if just one)
+```
+
+Which server a player reaches, in order:
+
+1. a server listing the hostname in its extra hostnames
+   (`mcsd set survival --hostname play.example.com`, or the dashboard's Settings);
+2. `<name>.<domain>`. With `domain = ""`, the first part of any hostname is
+   used instead, so `survival.10.0.0.5.nip.io` works with no DNS setup at all;
+3. `default_server`, or the only server if there is exactly one.
+
+For your own domain, add a wildcard DNS record (`*.mc.example.com`) pointing
+at the host. On a LAN, Pi-hole or your router can do the same. Avoid `.local`
+names: they belong to mDNS and many devices won't resolve them.
+
+When a server is stopped, starting or installing, the proxy answers by itself:
+the server list shows "survival is offline", and joining gets that message
+instead of a connection error.
+
+- **Ports**: new installs have the proxy on. On an existing install, add the
+  `[proxy]` section; a server already on the proxy's port is moved to the next
+  free one when the daemon starts. New servers get ports from 25566 up, and
+  only the proxy's port needs to be open in a firewall or published from
+  Docker.
+- **Real player IPs**: by default servers see every player as coming from
+  127.0.0.1. With `proxy_protocol` on (the default for new Paper servers;
+  `mcsd set <name> --proxy-protocol true`), the proxy sends a PROXY protocol v2
+  header and mcsd sets `proxies.proxy-protocol` in Paper's
+  `config/paper-global.yml` on every start (Paper 1.19+). Vanilla can't do
+  this. Fabric needs a mod, and custom servers must be set up by hand. A
+  server expecting the header refuses direct connections, so players must
+  join through the proxy.
 
 ## Security
 
@@ -142,7 +192,7 @@ take `?token=` instead.
 | Method | Path | |
 |---|---|---|
 | GET | `/health` | public |
-| GET/POST | `/servers` | list / create (`{name, kind, version, memory_mb, port, accept_eula, autostart, start}`) |
+| GET/POST | `/servers` | list / create (`{name, kind, version, memory_mb, port, accept_eula, autostart, start, hostnames, proxy_protocol}`) |
 | GET/PATCH/DELETE | `/servers/{name}` | info / update / remove (`?delete_files=true`) |
 | POST | `/servers/{name}/start\|stop\|restart` | `?wait=false` returns immediately |
 | POST | `/servers/{name}/kill\|reinstall` | |
@@ -152,7 +202,7 @@ take `?token=` instead.
 | GET (WS) | `/servers/{name}/console` | backlog + live lines; text frames are commands |
 | GET | `/versions/{kind}` | available versions |
 | GET/POST | `/java`, `/java/install` | runtimes / `{major}` |
-| GET | `/system` | host info |
+| GET | `/system` | host info and proxy settings |
 
 ## License
 

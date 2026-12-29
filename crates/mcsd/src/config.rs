@@ -13,6 +13,51 @@ pub struct DaemonConfig {
     pub bind: String,
     /// Bearer token required by every API call (CLI and dashboard).
     pub token: String,
+    /// Minecraft proxy: one public port, players routed by hostname.
+    #[serde(default)]
+    pub proxy: ProxyConfig,
+}
+
+/// `[proxy]` in config.toml. Read once at daemon start.
+#[derive(Serialize, Deserialize, Clone, Debug, utoipa::ToSchema)]
+#[serde(default)]
+pub struct ProxyConfig {
+    /// Listen for players on `bind` and route each connection to a server by
+    /// the hostname the player typed. Servers keep their own ports internally.
+    pub enabled: bool,
+    pub bind: String,
+    /// With a domain, `<server>.<domain>` routes to `<server>`. Empty: the
+    /// first label of any hostname is used (`survival.10.0.0.5.nip.io`).
+    pub domain: String,
+    /// Server for hostnames that match nothing (e.g. a bare IP). Empty: the
+    /// only server, if there is exactly one.
+    pub default_server: String,
+}
+
+pub const DEFAULT_PROXY_BIND: &str = "0.0.0.0:25565";
+
+impl Default for ProxyConfig {
+    /// Configs written before the proxy existed keep working unchanged.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind: DEFAULT_PROXY_BIND.into(),
+            domain: String::new(),
+            default_server: String::new(),
+        }
+    }
+}
+
+impl ProxyConfig {
+    /// Port the proxy listens on, which servers must not use.
+    pub fn port(&self) -> Option<u16> {
+        self.bind.rsplit_once(':').and_then(|(_, p)| p.parse().ok())
+    }
+
+    /// Lowercased, without surrounding dots.
+    pub fn domain(&self) -> String {
+        self.domain.trim().trim_matches('.').to_ascii_lowercase()
+    }
 }
 
 fn default_bind() -> String {
@@ -31,11 +76,16 @@ impl DaemonConfig {
         let cfg = DaemonConfig {
             bind: default_bind(),
             token: random_token(),
+            // New installs get the proxy; upgraded ones opt in.
+            proxy: ProxyConfig { enabled: true, ..Default::default() },
         };
         let body = format!(
-            "# mcsd daemon configuration\n\
+            "# mcsd daemon configuration (restart the daemon after editing)\n\
              # bind: address of the API/dashboard. Exposing it beyond 127.0.0.1 gives\n\
              #       remote console access to anyone holding the token; use a TLS proxy.\n\
+             # [proxy]: players join every server through one port, routed by hostname:\n\
+             #       <server>.<domain>, or the first part of any hostname when domain = \"\".\n\
+             #       default_server gets everything else (\"\" = the only server, if just one).\n\
              {}",
             toml::to_string_pretty(&cfg)?
         );

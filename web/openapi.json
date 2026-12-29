@@ -843,6 +843,13 @@
           "autostart": {
             "type": "boolean"
           },
+          "hostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra hostnames the proxy routes to this server."
+          },
           "jar_source": {
             "type": [
               "string",
@@ -907,6 +914,13 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "proxy_protocol": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Defaults to on for Paper, off otherwise."
           },
           "start": {
             "type": "boolean",
@@ -1093,6 +1107,31 @@
           }
         }
       },
+      "ProxyConfig": {
+        "type": "object",
+        "description": "`[proxy]` in config.toml. Read once at daemon start.",
+        "properties": {
+          "bind": {
+            "type": "string",
+            "default": "0.0.0.0:25565"
+          },
+          "default_server": {
+            "type": "string",
+            "description": "Server for hostnames that match nothing (e.g. a bare IP). Empty: the\nonly server, if there is exactly one.",
+            "default": ""
+          },
+          "domain": {
+            "type": "string",
+            "description": "With a domain, `<server>.<domain>` routes to `<server>`. Empty: the\nfirst label of any hostname is used (`survival.10.0.0.5.nip.io`).",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Listen for players on `bind` and route each connection to a server by\nthe hostname the player typed. Servers keep their own ports internally.",
+            "default": false
+          }
+        }
+      },
       "ServerConfig": {
         "type": "object",
         "required": [
@@ -1109,6 +1148,8 @@
           "autostart",
           "auto_restart",
           "stop_timeout_secs",
+          "hostnames",
+          "proxy_protocol",
           "installed",
           "was_running",
           "last_pid",
@@ -1126,6 +1167,13 @@
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "hostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra hostnames the proxy routes to this server, on top of\n`<name>.<domain>`."
           },
           "installed": {
             "type": "boolean"
@@ -1189,6 +1237,10 @@
             "format": "int32",
             "minimum": 0
           },
+          "proxy_protocol": {
+            "type": "boolean",
+            "description": "The proxy starts each connection with a PROXY protocol header so the\nserver sees players' real IPs. mcsd turns it on in Paper's config;\nother servers need it set up by hand (Fabric: a mod)."
+          },
           "stop_timeout_secs": {
             "type": "integer",
             "format": "int64",
@@ -1223,9 +1275,17 @@
               "last_error",
               "last_exit",
               "progress",
-              "dir"
+              "dir",
+              "addresses"
             ],
             "properties": {
+              "addresses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Hostnames players can join through the proxy (empty when it is off,\nor when only the first-label rule applies)."
+              },
               "cpu_percent": {
                 "type": "number",
                 "format": "float",
@@ -1336,7 +1396,8 @@
           "data_dir",
           "cpus",
           "total_memory_bytes",
-          "available_memory_bytes"
+          "available_memory_bytes",
+          "proxy"
         ],
         "properties": {
           "arch": {
@@ -1356,6 +1417,10 @@
           },
           "os": {
             "type": "string"
+          },
+          "proxy": {
+            "$ref": "#/components/schemas/ProxyConfig",
+            "description": "The Minecraft proxy (`[proxy]` in config.toml)."
           },
           "total_memory_bytes": {
             "type": "integer",
@@ -1381,6 +1446,16 @@
               "boolean",
               "null"
             ]
+          },
+          "hostnames": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the list; empty clears it."
           },
           "java_major": {
             "type": [
@@ -1430,6 +1505,12 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "proxy_protocol": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "stop_timeout_secs": {
             "type": [

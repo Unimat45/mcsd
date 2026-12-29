@@ -126,6 +126,12 @@ pub struct CreateArgs {
     /// Run on exactly this Java version (downloaded if missing), whatever the Minecraft version asks for
     #[arg(long)]
     pub java: Option<u32>,
+    /// Extra hostname the proxy routes to this server (repeatable)
+    #[arg(long = "hostname", value_name = "HOST")]
+    pub hostnames: Vec<String>,
+    /// Pass players' real IPs with the PROXY protocol (default: on for Paper)
+    #[arg(long, value_name = "BOOL")]
+    pub proxy_protocol: Option<bool>,
 }
 
 #[derive(Args)]
@@ -156,6 +162,12 @@ pub struct SetArgs {
     /// Run on exactly this Java version (0 = automatic)
     #[arg(long)]
     pub java: Option<u32>,
+    /// Hostname the proxy routes to this server (repeatable; replaces the list, "" clears it)
+    #[arg(long = "hostname", value_name = "HOST")]
+    pub hostnames: Option<Vec<String>>,
+    /// Pass players' real IPs with the PROXY protocol
+    #[arg(long, value_name = "BOOL")]
+    pub proxy_protocol: Option<bool>,
 }
 
 #[derive(Subcommand)]
@@ -258,6 +270,7 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
                 "memory_mb": a.memory, "port": a.port, "accept_eula": true,
                 "autostart": a.autostart, "start": a.start, "java_major": a.java_major,
                 "java_path": a.java_path, "java_override": a.java, "jar_source": jar_source,
+                "hostnames": a.hostnames, "proxy_protocol": a.proxy_protocol,
             });
             let s = c.post("/servers", body).await?;
             println!(
@@ -267,6 +280,10 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
                 s["version"].as_str().unwrap_or_default(),
                 s["port"]
             );
+            if let Some(addrs) = s["addresses"].as_array().filter(|a| !a.is_empty()) {
+                let addrs: Vec<&str> = addrs.iter().filter_map(Value::as_str).collect();
+                println!("Players join at: {}", addrs.join(", "));
+            }
             println!("Follow progress with: mcsd logs {} -f", a.name);
         }
         Cmd::Start { name } => action(&c, &name, "start", "Started").await?,
@@ -312,6 +329,8 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
             put("java_path", json!(a.java_path));
             put("java_major", json!(a.java_major));
             put("java_override", json!(a.java));
+            put("hostnames", json!(a.hostnames));
+            put("proxy_protocol", json!(a.proxy_protocol));
             if body.is_empty() {
                 bail!("nothing to change (see `mcsd set --help`)");
             }
@@ -467,8 +486,14 @@ fn print_info(s: &Value) {
         other => other.to_string(),
     };
     println!("{} ({} {})", field("name"), field("kind"), field("version"));
+    let list = |k: &str| {
+        let items: Vec<&str> = s[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if items.is_empty() { "-".to_string() } else { items.join(", ") }
+    };
     println!("  status:       {}", field("status"));
     println!("  port:         {}", field("port"));
+    println!("  join at:      {}", list("addresses"));
+    println!("  hostnames:    {}   proxy_protocol: {}", list("hostnames"), field("proxy_protocol"));
     println!("  memory:       {} / {} MB (process / heap)", megabytes(s["memory_bytes"].as_u64().unwrap_or(0)), field("memory_mb"));
     println!("  players:      {}", s["players"].as_array().map(|p| p.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|x| !x.is_empty()).unwrap_or("-".into()));
     println!("  uptime:       {}", human_secs(s["uptime_secs"].as_i64()));

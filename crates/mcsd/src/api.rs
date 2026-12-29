@@ -3,6 +3,7 @@
 //! since browsers can't set headers on them).
 
 use crate::instance::{Instance, ServerInfo};
+use crate::config::ProxyConfig;
 use crate::java::JavaRuntime;
 use crate::logbuf::{LogLine, Stream};
 use crate::manager::{CreateRequest, Manager, PropertiesEdit, PropertiesView, UpdateRequest};
@@ -520,6 +521,8 @@ struct SystemInfo {
     cpus: usize,
     total_memory_bytes: u64,
     available_memory_bytes: u64,
+    /// The Minecraft proxy (`[proxy]` in config.toml).
+    proxy: ProxyConfig,
 }
 
 /// The machine the daemon runs on.
@@ -540,6 +543,7 @@ async fn system_info(State(s): State<AppState>) -> Json<SystemInfo> {
         cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         total_memory_bytes: total,
         available_memory_bytes: available,
+        proxy: s.mgr.ctx.proxy.clone().unwrap_or_default(),
     })
 }
 

@@ -295,6 +295,8 @@ export interface components {
         CreateRequest: {
             accept_eula?: boolean;
             autostart?: boolean;
+            /** @description Extra hostnames the proxy routes to this server. */
+            hostnames?: string[];
             /** @description Custom servers: path (on the daemon's machine) of a jar to copy in. */
             jar_source?: string | null;
             /** Format: int32 */
@@ -312,6 +314,8 @@ export interface components {
             name: string;
             /** Format: int32 */
             port?: number | null;
+            /** @description Defaults to on for Paper, off otherwise. */
+            proxy_protocol?: boolean | null;
             /** @description Start the server as soon as the install finishes. */
             start?: boolean;
             /** @description Defaults to the latest release for the kind. */
@@ -374,6 +378,29 @@ export interface components {
             key: string;
             value: string;
         };
+        /** @description `[proxy]` in config.toml. Read once at daemon start. */
+        ProxyConfig: {
+            /** @default 0.0.0.0:25565 */
+            bind: string;
+            /**
+             * @description Server for hostnames that match nothing (e.g. a bare IP). Empty: the
+             *     only server, if there is exactly one.
+             * @default
+             */
+            default_server: string;
+            /**
+             * @description With a domain, `<server>.<domain>` routes to `<server>`. Empty: the
+             *     first label of any hostname is used (`survival.10.0.0.5.nip.io`).
+             * @default
+             */
+            domain: string;
+            /**
+             * @description Listen for players on `bind` and route each connection to a server by
+             *     the hostname the player typed. Servers keep their own ports internally.
+             * @default false
+             */
+            enabled: boolean;
+        };
         ServerConfig: {
             /** @description Restart (with backoff) when the process crashes. */
             auto_restart: boolean;
@@ -381,6 +408,11 @@ export interface components {
             autostart: boolean;
             /** Format: int64 */
             created_at: number;
+            /**
+             * @description Extra hostnames the proxy routes to this server, on top of
+             *     `<name>.<domain>`.
+             */
+            hostnames: string[];
             installed: boolean;
             jar: string;
             /**
@@ -410,6 +442,12 @@ export interface components {
             /** Format: int32 */
             port: number;
             /**
+             * @description The proxy starts each connection with a PROXY protocol header so the
+             *     server sees players' real IPs. mcsd turns it on in Paper's config;
+             *     other servers need it set up by hand (Fabric: a mod).
+             */
+            proxy_protocol: boolean;
+            /**
              * Format: int64
              * @description Seconds to wait after sending `stop` before killing the process.
              */
@@ -419,6 +457,11 @@ export interface components {
             was_running: boolean;
         };
         ServerInfo: components["schemas"]["ServerConfig"] & {
+            /**
+             * @description Hostnames players can join through the proxy (empty when it is off,
+             *     or when only the first-label rule applies).
+             */
+            addresses: string[];
             /**
              * Format: float
              * @description Percent of one core (like `top`): can exceed 100.
@@ -454,6 +497,8 @@ export interface components {
             cpus: number;
             data_dir: string;
             os: string;
+            /** @description The Minecraft proxy (`[proxy]` in config.toml). */
+            proxy: components["schemas"]["ProxyConfig"];
             /** Format: int64 */
             total_memory_bytes: number;
             version: string;
@@ -461,6 +506,8 @@ export interface components {
         UpdateRequest: {
             auto_restart?: boolean | null;
             autostart?: boolean | null;
+            /** @description Replaces the list; empty clears it. */
+            hostnames?: string[] | null;
             /** Format: int32 */
             java_major?: number | null;
             /**
@@ -475,6 +522,7 @@ export interface components {
             memory_mb?: number | null;
             /** Format: int32 */
             port?: number | null;
+            proxy_protocol?: boolean | null;
             /** Format: int64 */
             stop_timeout_secs?: number | null;
             version?: string | null;
