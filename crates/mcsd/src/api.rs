@@ -13,13 +13,15 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{IntoParams, Modify, OpenApi, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -27,45 +29,85 @@ pub struct AppState {
     pub token: Arc<String>,
 }
 
-pub fn router(state: AppState) -> Router {
-    let api = Router::new()
-        .route("/servers", get(list_servers).post(create_server))
-        .route(
-            "/servers/{name}",
-            get(get_server).patch(update_server).delete(delete_server),
-        )
-        .route("/servers/{name}/start", post(start_server))
-        .route("/servers/{name}/stop", post(stop_server))
-        .route("/servers/{name}/restart", post(restart_server))
-        .route("/servers/{name}/kill", post(kill_server))
-        .route("/servers/{name}/reinstall", post(reinstall_server))
-        .route("/servers/{name}/command", post(send_command))
-        .route(
-            "/servers/{name}/properties",
-            get(get_properties).patch(patch_properties).put(put_properties),
-        )
-        .route("/servers/{name}/logs", get(get_logs))
-        .route("/servers/{name}/console", get(console_ws))
-        .route("/versions/{kind}", get(list_versions))
-        .route("/java", get(list_java))
-        .route("/java/install", post(install_java))
-        .route("/system", get(system_info))
-        .layer(middleware::from_fn_with_state(state.clone(), auth))
-        // Registered after the layer: stays public.
-        .route("/health", get(health))
-        .fallback(api_not_found)
-        .with_state(state);
+/// The machine-readable description of the API. `web/openapi.json` is a
+/// checked-in copy of it (see the `openapi_is_up_to_date` test), and the
+/// dashboard's TypeScript types are generated from that file.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "mcsd",
+        description = "HTTP API of the mcsd daemon. Every route except /api/health needs `Authorization: Bearer <token>`.",
+        // The API revision, not the crate version: the spec must not change on every release.
+        version = "1",
+    ),
+    modifiers(&SecurityAddon),
+    security(("bearer" = []))
+)]
+struct ApiDoc;
 
-    Router::new().nest("/api", api).fallback(web::static_handler)
+struct SecurityAddon;
+
+impl Modify for SecurityAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}
+
+/// All the routes, nested under `/api`. With a `state` the authentication layer
+/// is installed; without one (to just extract the spec) it is left out.
+fn api_routes(state: Option<&AppState>) -> OpenApiRouter<AppState> {
+    let mut protected = OpenApiRouter::new()
+        .routes(routes!(list_servers, create_server))
+        .routes(routes!(get_server, update_server, delete_server))
+        .routes(routes!(start_server))
+        .routes(routes!(stop_server))
+        .routes(routes!(restart_server))
+        .routes(routes!(kill_server))
+        .routes(routes!(reinstall_server))
+        .routes(routes!(send_command))
+        .routes(routes!(get_properties, patch_properties, put_properties))
+        .routes(routes!(get_logs))
+        .routes(routes!(console_ws))
+        .routes(routes!(list_versions))
+        .routes(routes!(list_java))
+        .routes(routes!(install_java))
+        .routes(routes!(system_info));
+    if let Some(state) = state {
+        protected = protected.layer(middleware::from_fn_with_state(state.clone(), auth));
+    }
+    // Merged after the layer: stays public.
+    let api = protected
+        .merge(OpenApiRouter::new().routes(routes!(health)))
+        .fallback(api_not_found);
+    OpenApiRouter::with_openapi(ApiDoc::openapi()).nest("/api", api)
+}
+
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api_routes(None).split_for_parts().1
+}
+
+pub fn router(state: AppState) -> Router {
+    let (api, _) = api_routes(Some(&state)).split_for_parts();
+    api.fallback(web::static_handler).with_state(state)
 }
 
 // ------------------------------------------------------------------ errors
 
 pub struct ApiError(StatusCode, String);
 
+/// Body of every error response.
+#[derive(Serialize, ToSchema)]
+struct ErrorBody {
+    error: String,
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
+        (self.0, Json(ErrorBody { error: self.1 })).into_response()
     }
 }
 
@@ -116,23 +158,48 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 // ---------------------------------------------------------------- handlers
 
-async fn health() -> Json<Value> {
-    Json(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }))
+#[derive(Serialize, ToSchema)]
+struct Health {
+    ok: bool,
+    version: String,
 }
 
+/// Liveness probe; the only route that needs no token.
+#[utoipa::path(get, path = "/health", security(()), responses((status = 200, body = Health)))]
+async fn health() -> Json<Health> {
+    Json(Health { ok: true, version: env!("CARGO_PKG_VERSION").into() })
+}
+
+/// List all servers.
+#[utoipa::path(get, path = "/servers", responses((status = 200, body = Vec<ServerInfo>)))]
 async fn list_servers(State(s): State<AppState>) -> Json<Vec<ServerInfo>> {
     Json(s.mgr.list().iter().map(|i| i.info()).collect())
 }
 
+/// Create a server and install it in the background.
+#[utoipa::path(
+    post, path = "/servers", request_body = CreateRequest,
+    responses((status = 201, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn create_server(State(s): State<AppState>, Json(req): Json<CreateRequest>) -> ApiResult<(StatusCode, Json<ServerInfo>)> {
     let inst = s.mgr.create(req).await?;
     Ok((StatusCode::CREATED, Json(inst.info())))
 }
 
+/// Details and live status of one server.
+#[utoipa::path(
+    get, path = "/servers/{name}", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn get_server(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<ServerInfo>> {
     Ok(Json(find(&s, &name)?.info()))
 }
 
+/// Change a server's settings.
+#[utoipa::path(
+    patch, path = "/servers/{name}", params(("name" = String, Path, description = "Server name")), request_body = UpdateRequest,
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn update_server(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -142,12 +209,19 @@ async fn update_server(
     Ok(Json(s.mgr.update(&name, req).await?.info()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct DeleteParams {
+    /// Also delete the server directory (worlds included).
     #[serde(default)]
     delete_files: bool,
 }
 
+/// Remove a server.
+#[utoipa::path(
+    delete, path = "/servers/{name}", params(("name" = String, Path, description = "Server name"), DeleteParams),
+    responses((status = 204, description = "Deleted"), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn delete_server(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -158,7 +232,8 @@ async fn delete_server(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct WaitParams {
     /// `false`: return immediately and let the operation run in the background
     /// (the dashboard polls status instead of holding a request open).
@@ -194,22 +269,47 @@ async fn lifecycle(s: AppState, name: String, p: WaitParams, action: Action) -> 
     Ok(Json(inst.info()))
 }
 
+/// Start the server.
+#[utoipa::path(
+    post, path = "/servers/{name}/start", params(("name" = String, Path, description = "Server name"), WaitParams),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn start_server(State(s): State<AppState>, Path(name): Path<String>, Query(p): Query<WaitParams>) -> ApiResult<Json<ServerInfo>> {
     lifecycle(s, name, p, Action::Start).await
 }
+/// Stop gracefully (killed after the stop timeout) the server.
+#[utoipa::path(
+    post, path = "/servers/{name}/stop", params(("name" = String, Path, description = "Server name"), WaitParams),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn stop_server(State(s): State<AppState>, Path(name): Path<String>, Query(p): Query<WaitParams>) -> ApiResult<Json<ServerInfo>> {
     lifecycle(s, name, p, Action::Stop).await
 }
+/// Restart the server.
+#[utoipa::path(
+    post, path = "/servers/{name}/restart", params(("name" = String, Path, description = "Server name"), WaitParams),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn restart_server(State(s): State<AppState>, Path(name): Path<String>, Query(p): Query<WaitParams>) -> ApiResult<Json<ServerInfo>> {
     lifecycle(s, name, p, Action::Restart).await
 }
 
+/// Kill the process immediately.
+#[utoipa::path(
+    post, path = "/servers/{name}/kill", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn kill_server(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<ServerInfo>> {
     let inst = find(&s, &name)?;
     inst.kill().await?;
     Ok(Json(inst.info()))
 }
 
+/// Download and install the server jar again, in the background.
+#[utoipa::path(
+    post, path = "/servers/{name}/reinstall", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn reinstall_server(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<ServerInfo>> {
     let inst = find(&s, &name)?;
     let bg = inst.clone();
@@ -218,11 +318,16 @@ async fn reinstall_server(State(s): State<AppState>, Path(name): Path<String>) -
     Ok(Json(inst.info()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct CommandBody {
     command: String,
 }
 
+/// Send a console command to the running server.
+#[utoipa::path(
+    post, path = "/servers/{name}/command", params(("name" = String, Path, description = "Server name")), request_body = CommandBody,
+    responses((status = 204, description = "Sent"), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn send_command(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -232,12 +337,17 @@ async fn send_command(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Read server.properties.
+#[utoipa::path(
+    get, path = "/servers/{name}/properties", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = PropertiesView), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn get_properties(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<PropertiesView>> {
     find(&s, &name)?;
     Ok(Json(s.mgr.properties(&name)?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct PropertiesPatch {
     #[serde(default)]
     set: std::collections::BTreeMap<String, String>,
@@ -246,6 +356,10 @@ struct PropertiesPatch {
 }
 
 /// Change some keys, preserving the rest of the file (comments, order).
+#[utoipa::path(
+    patch, path = "/servers/{name}/properties", params(("name" = String, Path, description = "Server name")), request_body = PropertiesPatch,
+    responses((status = 200, body = PropertiesView), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn patch_properties(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -256,12 +370,16 @@ async fn patch_properties(
     Ok(Json(s.mgr.edit_properties(&name, edit).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct PropertiesRaw {
     raw: String,
 }
 
 /// Replace the whole file.
+#[utoipa::path(
+    put, path = "/servers/{name}/properties", params(("name" = String, Path, description = "Server name")), request_body = PropertiesRaw,
+    responses((status = 200, body = PropertiesView), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn put_properties(
     State(s): State<AppState>,
     Path(name): Path<String>,
@@ -274,12 +392,20 @@ async fn put_properties(
     Ok(Json(s.mgr.edit_properties(&name, PropertiesEdit::Raw(body.raw)).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct LogParams {
+    /// Number of most recent lines (default 200, max 2000). Ignored with `after`.
     tail: Option<usize>,
+    /// Only lines with a `seq` greater than this.
     after: Option<u64>,
 }
 
+/// Recent console lines.
+#[utoipa::path(
+    get, path = "/servers/{name}/logs", params(("name" = String, Path, description = "Server name"), LogParams),
+    responses((status = 200, body = Vec<LogLine>), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn get_logs(State(s): State<AppState>, Path(name): Path<String>, Query(p): Query<LogParams>) -> ApiResult<Json<Vec<LogLine>>> {
     let inst = find(&s, &name)?;
     Ok(Json(match p.after {
@@ -288,6 +414,13 @@ async fn get_logs(State(s): State<AppState>, Path(name): Path<String>, Query(p):
     }))
 }
 
+/// Console over a WebSocket (browsers pass the token as `?token=`). The server
+/// sends the backlog, then live lines, as text frames holding a `LogLine` JSON
+/// object. Each text frame the client sends is run as a console command.
+#[utoipa::path(
+    get, path = "/servers/{name}/console", params(("name" = String, Path, description = "Server name")),
+    responses((status = 101, description = "WebSocket upgrade"), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn console_ws(State(s): State<AppState>, Path(name): Path<String>, ws: WebSocketUpgrade) -> ApiResult<Response> {
     let inst = find(&s, &name)?;
     Ok(ws.on_upgrade(move |socket| console_session(socket, inst)))
@@ -334,26 +467,40 @@ fn to_msg(line: &LogLine) -> Message {
     Message::Text(serde_json::to_string(line).unwrap_or_default().into())
 }
 
+/// Installable versions for a kind (`vanilla`, `paper`, `fabric`), newest first.
+#[utoipa::path(
+    get, path = "/versions/{kind}", params(("kind" = String, Path, description = "Server kind")),
+    responses((status = 200, body = Vec<String>), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn list_versions(State(s): State<AppState>, Path(kind): Path<String>) -> ApiResult<Json<Vec<String>>> {
     let kind: ServerKind = kind.parse()?;
     Ok(Json(s.mgr.ctx.providers.versions(kind).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct JavaListParams {
+    /// Rescan instead of using the cached list.
     #[serde(default)]
     refresh: bool,
 }
 
+/// Java runtimes found on this machine.
+#[utoipa::path(get, path = "/java", params(JavaListParams), responses((status = 200, body = Vec<JavaRuntime>)))]
 async fn list_java(State(s): State<AppState>, Query(p): Query<JavaListParams>) -> Json<Vec<JavaRuntime>> {
     Json(s.mgr.ctx.java.list(p.refresh).await)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct JavaInstallBody {
     major: u32,
 }
 
+/// Download a Java runtime managed by mcsd.
+#[utoipa::path(
+    post, path = "/java/install", request_body = JavaInstallBody,
+    responses((status = 200, body = JavaRuntime), (status = "default", description = "Error", body = ErrorBody))
+)]
 async fn install_java(State(s): State<AppState>, Json(body): Json<JavaInstallBody>) -> ApiResult<Json<JavaRuntime>> {
     let rt = s
         .mgr
@@ -364,7 +511,20 @@ async fn install_java(State(s): State<AppState>, Json(body): Json<JavaInstallBod
     Ok(Json(rt))
 }
 
-async fn system_info(State(s): State<AppState>) -> Json<Value> {
+#[derive(Serialize, ToSchema)]
+struct SystemInfo {
+    version: String,
+    os: String,
+    arch: String,
+    data_dir: String,
+    cpus: usize,
+    total_memory_bytes: u64,
+    available_memory_bytes: u64,
+}
+
+/// The machine the daemon runs on.
+#[utoipa::path(get, path = "/system", responses((status = 200, body = SystemInfo)))]
+async fn system_info(State(s): State<AppState>) -> Json<SystemInfo> {
     let (total, available) = match sysinfo::System::new() {
         Ok(mut sys) => {
             sys.refresh_memory();
@@ -372,13 +532,29 @@ async fn system_info(State(s): State<AppState>) -> Json<Value> {
         }
         Err(_) => (0, 0),
     };
-    Json(json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "data_dir": s.mgr.ctx.paths.root.display().to_string(),
-        "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
-        "total_memory_bytes": total,
-        "available_memory_bytes": available,
-    }))
+    Json(SystemInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        data_dir: s.mgr.ctx.paths.root.display().to_string(),
+        cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        total_memory_bytes: total,
+        available_memory_bytes: available,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// `web/openapi.json` (and the TypeScript types generated from it) must
+    /// match the handlers. Fix with `just api`.
+    #[test]
+    fn openapi_is_up_to_date() {
+        let current = format!("{}\n", super::openapi().to_pretty_json().unwrap());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/openapi.json");
+        let committed = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(
+            committed == current,
+            "web/openapi.json is out of date with the API: run `just api` and commit the result"
+        );
+    }
 }

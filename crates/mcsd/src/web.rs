@@ -1,4 +1,4 @@
-//! Serves the dashboard (SvelteKit static build) embedded in the binary.
+//! Serves the dashboard (Vite + React build) embedded in the binary.
 //! Debug builds read `web/build` from disk at runtime, so a frontend rebuild
 //! does not require recompiling the daemon.
 
@@ -13,7 +13,7 @@ const PLACEHOLDER: &str = r#"<!doctype html><meta charset="utf-8"><title>mcsd</t
 <body style="font-family:system-ui;background:#0b0f14;color:#e6edf3;padding:3rem">
 <h1>mcsd daemon is running</h1>
 <p>The dashboard was not built into this binary. Build it with:</p>
-<pre style="background:#161b22;padding:1rem;border-radius:8px">cd web &amp;&amp; npm install &amp;&amp; npm run build
+<pre style="background:#161b22;padding:1rem;border-radius:8px">bun install &amp;&amp; cd web &amp;&amp; bun run build
 cargo build --release</pre>
 <p>The API is available under <code>/api</code>.</p></body>"#;
 
@@ -29,7 +29,8 @@ pub async fn static_handler(uri: Uri) -> Response {
 fn asset(path: &str) -> Option<Response> {
     let file = Assets::get(path)?;
     let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let cache = if path.starts_with("_app/immutable/") {
+    // Vite names everything under assets/ with a content hash.
+    let cache = if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"

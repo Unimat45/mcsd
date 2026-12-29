@@ -10,7 +10,7 @@
 //! are only a fallback because they don't behave the same on every OS.
 
 use crate::download;
-use crate::java::Java;
+use crate::java::{self, Java};
 use crate::logbuf::{self, LogBuffer, LogLine, RotatingFile, Stream};
 use crate::parse::{self, Event};
 use crate::paths::Paths;
@@ -61,7 +61,7 @@ impl Ctx {
     }
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Stopped,
@@ -117,21 +117,27 @@ struct RunningProc {
     pumps: Vec<JoinHandle<()>>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct ServerInfo {
     #[serde(flatten)]
     pub config: ServerConfig,
     pub status: Status,
+    #[schema(required = true)]
     pub pid: Option<u32>,
+    #[schema(required = true)]
     pub started_at: Option<i64>,
+    #[schema(required = true)]
     pub uptime_secs: Option<i64>,
     pub players: Vec<String>,
     /// Percent of one core (like `top`): can exceed 100.
     pub cpu_percent: f32,
     pub memory_bytes: u64,
     pub restarts: u32,
+    #[schema(required = true)]
     pub last_error: Option<String>,
+    #[schema(required = true)]
     pub last_exit: Option<String>,
+    #[schema(required = true)]
     pub progress: Option<String>,
     pub dir: String,
 }
@@ -375,9 +381,15 @@ impl Instance {
         .await?;
         properties::set_in_file(&dir.join(properties::FILE_NAME), "server-port", &cfg.port.to_string())?;
 
+        if let Some(m) = cfg.java_override
+            && cfg.kind != ServerKind::Custom
+        {
+            java::check_override(m, java_major)?;
+        }
         if cfg.java_path.as_deref().is_none_or(|p| p.trim().is_empty()) {
-            progress(format!("Checking for Java {java_major}..."));
-            let bin = self.ctx.java.ensure(java_major, &progress).await?;
+            let wanted = cfg.java_override.unwrap_or(java_major);
+            progress(format!("Checking for Java {wanted}..."));
+            let bin = self.java_bin(&cfg, java_major, &progress).await?;
             self.sys(format!("Using Java at {}", bin.display()));
         }
         self.update_config(|c| {
@@ -538,14 +550,25 @@ impl Instance {
 
     // ---------------------------------------------------------- supervisor
 
+    /// The java binary for this server when `java_path` is not set: the
+    /// forced version if there is one, otherwise whatever `required` needs.
+    async fn java_bin(
+        &self,
+        cfg: &ServerConfig,
+        required: u32,
+        log: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<PathBuf> {
+        match cfg.java_override {
+            Some(m) => self.ctx.java.ensure_exact(m, log).await,
+            None => self.ctx.java.ensure(required, log).await,
+        }
+    }
+
     async fn spawn_process(self: &Arc<Self>) -> Result<RunningProc> {
         let cfg = self.config();
         let java = match cfg.java_path.as_deref().map(str::trim) {
             Some(p) if !p.is_empty() => PathBuf::from(p),
-            _ => {
-                let major = cfg.java_major.unwrap_or(21);
-                self.ctx.java.ensure(major, &|m| self.sys(m)).await?
-            }
+            _ => self.java_bin(&cfg, cfg.java_major.unwrap_or(21), &|m| self.sys(m)).await?,
         };
         let dir = self.dir();
         if !dir.join(&cfg.jar).is_file() {
