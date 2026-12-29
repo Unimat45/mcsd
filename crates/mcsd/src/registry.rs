@@ -47,6 +47,12 @@ pub struct ServerConfig {
     pub name: String,
     pub kind: ServerKind,
     pub version: String,
+    /// Installed build within `version` (Paper build number, Fabric loader
+    /// version). None for vanilla/custom, or installs made before mcsd
+    /// recorded it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub build: Option<String>,
     pub memory_mb: u32,
     pub port: u16,
     /// Java feature version the server needs (resolved at install time).

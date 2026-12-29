@@ -28,6 +28,21 @@ export const versionsQuery = (kind: Kind) =>
         staleTime: 5 * 60_000,
     });
 
+/** Looks up newer builds/versions online (the daemon caches the lookups for 10 minutes). */
+export const updatesQuery = (name: string) =>
+    queryOptions({
+        queryKey: ["updates", name],
+        queryFn: () => unwrap(client.GET("/api/servers/{name}/updates", { params: { path: { name } } })),
+        staleTime: 5 * 60_000,
+        retry: false,
+    });
+
+export const proxySettingsQuery = () =>
+    queryOptions({
+        queryKey: ["proxy-settings"],
+        queryFn: () => unwrap(client.GET("/api/settings/proxy")),
+    });
+
 export const systemQuery = () =>
     queryOptions({
         queryKey: ["system"],

@@ -49,6 +49,16 @@ pub enum Cmd {
     Kill { name: String },
     /// Re-download the server jar (e.g. latest Paper build)
     Reinstall { name: String },
+    /// Update to the newest build, or to another Minecraft version (stops and restarts a running server)
+    Update {
+        name: String,
+        /// Minecraft version to switch to (default: newest build of the current one)
+        #[arg(long)]
+        version: Option<String>,
+        /// Only show what is available
+        #[arg(long)]
+        check: bool,
+    },
     /// Delete a server from the registry
     #[command(alias = "rm")]
     Remove {
@@ -291,6 +301,16 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
         Cmd::Restart { name } => action(&c, &name, "restart", "Restarted").await?,
         Cmd::Kill { name } => action(&c, &name, "kill", "Killed").await?,
         Cmd::Reinstall { name } => action(&c, &name, "reinstall", "Reinstalling").await?,
+        Cmd::Update { name, version, check } => {
+            if check {
+                let u = c.get(&format!("/servers/{name}/updates")).await?;
+                print_updates(&u);
+            } else {
+                let s = c.post(&format!("/servers/{name}/update"), json!({ "version": version })).await?;
+                println!("Updating '{name}' in the background (status: {}).", s["status"].as_str().unwrap_or("?"));
+                println!("Follow progress with: mcsd logs {name} -f");
+            }
+        }
         Cmd::Remove { name, delete_files } => {
             c.call(Method::DELETE, &format!("/servers/{name}?delete_files={delete_files}"), None)
                 .await?;
@@ -479,13 +499,34 @@ fn print_table(servers: &[Value]) {
     }
 }
 
+fn print_updates(u: &Value) {
+    if u["supported"] != true {
+        println!("Custom server: replace its jar by hand to update.");
+        return;
+    }
+    let build = u["build"].as_str().unwrap_or("unknown");
+    match (u["build_update"] == true, u["latest_build"].as_str()) {
+        (true, Some(latest)) => println!("{}: build {build} installed, build {latest} available", u["version"].as_str().unwrap_or("?")),
+        (false, Some(_)) => println!("{}: build {build}, up to date", u["version"].as_str().unwrap_or("?")),
+        _ => println!("{}: installed", u["version"].as_str().unwrap_or("?")),
+    }
+    let newer: Vec<&str> = u["newer_versions"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if newer.is_empty() {
+        println!("No newer Minecraft version.");
+    } else {
+        println!("Newer Minecraft versions: {}", newer.join(", "));
+        println!("(switching upgrades the world for good: back up the server folder first)");
+    }
+}
+
 fn print_info(s: &Value) {
     let field = |k: &str| match &s[k] {
         Value::Null => "-".to_string(),
         Value::String(x) => x.clone(),
         other => other.to_string(),
     };
-    println!("{} ({} {})", field("name"), field("kind"), field("version"));
+    let build = s["build"].as_str().map(|b| format!(" build {b}")).unwrap_or_default();
+    println!("{} ({} {}{build})", field("name"), field("kind"), field("version"));
     let list = |k: &str| {
         let items: Vec<&str> = s[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         if items.is_empty() { "-".to_string() } else { items.join(", ") }

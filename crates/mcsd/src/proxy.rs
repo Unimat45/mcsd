@@ -11,11 +11,11 @@
 //! VarInt protocol, String address, u16 port, VarInt next_state` where
 //! next_state is 1 (status), 2 (login) or 3 (transfer, 1.20.5+).
 
-use crate::config::ProxyConfig;
+use crate::config::{DaemonConfig, ProxyConfig};
 use crate::instance::Status;
 use crate::manager::Manager;
-use crate::paths::write_atomic;
-use crate::registry::{ServerConfig, ServerKind};
+use crate::paths::{Paths, write_atomic};
+use crate::registry::{self, ServerConfig, ServerKind};
 use anyhow::{Context, Result, anyhow, bail};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
 
 /// Time a client gets to send its handshake (slow clients hold a task).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,8 +34,151 @@ const REFUSE_TIMEOUT: Duration = Duration::from_secs(10);
 /// and Forge's marker; anything bigger is not a Minecraft client.
 const MAX_PACKET: usize = 4096;
 
+/// Starts, stops and reconfigures the proxy while the daemon runs.
+pub struct Control {
+    mgr: Arc<Manager>,
+    paths: Paths,
+    /// Address of the daemon's own API (the proxy can't take its port).
+    api_bind: String,
+    listener: tokio::sync::Mutex<Option<Listening>>,
+}
+
+struct Listening {
+    bind: String,
+    addr: SocketAddr,
+    task: JoinHandle<()>,
+}
+
+/// The proxy's settings and what it is doing.
+#[derive(serde::Serialize, Debug, utoipa::ToSchema)]
+pub struct ProxyStatus {
+    pub config: ProxyConfig,
+    /// Address the proxy is accepting players on; null when it is off.
+    #[schema(required = true)]
+    pub listening: Option<String>,
+    /// Running servers whose PROXY protocol setting changes on their next
+    /// restart (until then, players may not get in or their IPs are hidden).
+    pub restart_needed: Vec<String>,
+}
+
+impl Control {
+    pub fn new(mgr: Arc<Manager>, paths: Paths, api_bind: String) -> Self {
+        Self { mgr, paths, api_bind, listener: tokio::sync::Mutex::new(None) }
+    }
+
+    /// Daemon start: listen if the proxy is enabled. A failure is fatal there.
+    pub async fn start(&self) -> Result<()> {
+        let cfg = self.mgr.ctx.proxy_config();
+        if cfg.enabled {
+            let l = listen(&cfg.bind, &self.mgr).await?;
+            tracing::info!("Minecraft proxy listening on {}", l.addr);
+            *self.listener.lock().await = Some(l);
+        }
+        Ok(())
+    }
+
+    pub async fn stop(&self) {
+        if let Some(l) = self.listener.lock().await.take() {
+            l.task.abort();
+        }
+    }
+
+    pub async fn status(&self) -> ProxyStatus {
+        let listening = self.listener.lock().await.as_ref().map(|l| l.addr.to_string());
+        self.status_with(listening)
+    }
+
+    fn status_with(&self, listening: Option<String>) -> ProxyStatus {
+        let config = self.mgr.ctx.proxy_config();
+        let restart_needed = self
+            .mgr
+            .list()
+            .iter()
+            .filter(|i| i.status().is_active())
+            .filter(|i| i.proxy_protocol_active() != (config.enabled && i.config().proxy_protocol))
+            .map(|i| i.name.clone())
+            .collect();
+        ProxyStatus { config, listening, restart_needed }
+    }
+
+    /// Apply new settings right away and save them to config.toml. The old
+    /// listener keeps running if the new address can't be used.
+    pub async fn apply(&self, new: ProxyConfig) -> Result<ProxyStatus> {
+        let new = self.validate(new)?;
+        let mut listener = self.listener.lock().await;
+        let old = self.mgr.ctx.proxy_config();
+        let rebind = new.enabled && listener.as_ref().is_none_or(|l| l.bind != new.bind);
+        if (!new.enabled || rebind)
+            && let Some(l) = listener.take()
+        {
+            l.task.abort();
+            let _ = l.task.await; // the socket is closed once the task is gone
+        }
+        if rebind {
+            match listen(&new.bind, &self.mgr).await {
+                Ok(l) => *listener = Some(l),
+                Err(e) => {
+                    if old.enabled {
+                        *listener = listen(&old.bind, &self.mgr).await.ok();
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        self.mgr.ctx.set_proxy_config(new.clone());
+        let mut file = DaemonConfig::load_or_init(&self.paths)?;
+        file.proxy = new;
+        file.save(&self.paths)?;
+        self.mgr.move_off_proxy_port().await;
+        let listening = listener.as_ref().map(|l| l.addr.to_string());
+        match &listening {
+            Some(addr) => tracing::info!("Minecraft proxy settings changed; listening on {addr}"),
+            None => tracing::info!("Minecraft proxy turned off"),
+        }
+        Ok(self.status_with(listening))
+    }
+
+    fn validate(&self, mut cfg: ProxyConfig) -> Result<ProxyConfig> {
+        cfg.bind = cfg.bind.trim().to_string();
+        let addr: SocketAddr = cfg
+            .bind
+            .parse()
+            .map_err(|_| anyhow!("listen address must look like 0.0.0.0:25565"))?;
+        cfg.domain = registry::normalize_hostnames(vec![cfg.domain.clone()])?.pop().unwrap_or_default();
+        cfg.default_server = cfg.default_server.trim().to_string();
+        if !cfg.default_server.is_empty() && self.mgr.get(&cfg.default_server).is_none() {
+            bail!("there is no server named '{}'", cfg.default_server);
+        }
+        if !cfg.enabled {
+            return Ok(cfg);
+        }
+        if self.api_bind.rsplit_once(':').and_then(|(_, p)| p.parse().ok()) == Some(addr.port()) {
+            bail!("port {} is the dashboard's port", addr.port());
+        }
+        // Stopped servers on the port are moved; running ones would block it.
+        if let Some(i) = self
+            .mgr
+            .list()
+            .iter()
+            .find(|i| i.config().port == addr.port() && i.status().is_active())
+        {
+            bail!("server '{}' is running on port {}: stop it or give it another port first", i.name, addr.port());
+        }
+        Ok(cfg)
+    }
+}
+
+async fn listen(bind: &str, mgr: &Arc<Manager>) -> Result<Listening> {
+    let listener = TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("the Minecraft proxy cannot listen on {bind} (is another program using it?)"))?;
+    let addr = listener.local_addr()?;
+    let task = tokio::spawn(run(listener, mgr.clone()));
+    Ok(Listening { bind: bind.to_string(), addr, task })
+}
+
 /// Accept players forever. Each connection gets its own task.
-pub async fn run(listener: TcpListener, mgr: Arc<Manager>) {
+async fn run(listener: TcpListener, mgr: Arc<Manager>) {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
@@ -91,7 +235,8 @@ async fn handle(mut client: TcpStream, peer: SocketAddr, mgr: &Manager) -> Resul
         }
     };
     let _ = backend.set_nodelay(true);
-    if cfg.proxy_protocol {
+    // What the process was started with: a server only reads the header after a restart.
+    if inst.proxy_protocol_active() {
         let local = client.local_addr()?;
         backend.write_all(&proxy_header(peer, local)).await?;
     }

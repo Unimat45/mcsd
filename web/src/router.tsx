@@ -7,6 +7,7 @@ import { NewServer } from "~/routes/NewServer";
 import { Root } from "~/routes/Root";
 import { ServerDetail } from "~/routes/ServerDetail";
 import { Servers } from "~/routes/Servers";
+import { Settings } from "~/routes/Settings";
 
 const rootRoute = createRootRoute({
     component: Root,
@@ -19,6 +20,7 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Servers });
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", component: Login });
 const javaRoute = createRoute({ getParentRoute: () => rootRoute, path: "/java", component: Java });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: Settings });
 const newServerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/servers/new", component: NewServer });
 const serverRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -29,7 +31,14 @@ const serverRoute = createRoute({
     },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, loginRoute, javaRoute, newServerRoute, serverRoute]);
+const routeTree = rootRoute.addChildren([
+    indexRoute,
+    loginRoute,
+    javaRoute,
+    settingsRoute,
+    newServerRoute,
+    serverRoute,
+]);
 
 export const router = createRouter({ routeTree, defaultPreload: "intent" });
 

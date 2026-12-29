@@ -5,6 +5,7 @@ import { auth } from "~/api/client";
 const nav = [
     { to: "/", label: "Servers" },
     { to: "/java", label: "Java" },
+    { to: "/settings", label: "Settings" },
 ] as const;
 
 export function Root() {

@@ -32,6 +32,10 @@ web/           React dashboard (Vite + TanStack, embedded into the binary)
 - **Service install**: systemd (user or system), launchd, or Windows service.
 - **One port for every server**: a built-in proxy on 25565 sends each player
   to the right server by the hostname they typed (see below).
+- **Updates**: the dashboard's Version tab shows when a newer Paper build or
+  Fabric loader is out and installs it in one click (a running server is
+  stopped and started again). Switching Minecraft versions warns before
+  upgrading or downgrading a world. CLI: `mcsd update <name> [--version V] [--check]`.
 
 ## Quick start
 
@@ -85,8 +89,11 @@ its own internal port. After that first packet the proxy only copies bytes,
 so online-mode, encryption and mods work as usual. Java Edition only: Bedrock
 doesn't send a hostname.
 
+These settings are also on the dashboard's Settings page, which applies
+changes right away (no restart) and saves them to `config.toml`.
+
 ```toml
-# config.toml (restart the daemon after editing)
+# config.toml (restart the daemon after editing by hand)
 [proxy]
 enabled = true
 bind = "0.0.0.0:25565"
@@ -196,6 +203,8 @@ take `?token=` instead.
 | GET/PATCH/DELETE | `/servers/{name}` | info / update / remove (`?delete_files=true`) |
 | POST | `/servers/{name}/start\|stop\|restart` | `?wait=false` returns immediately |
 | POST | `/servers/{name}/kill\|reinstall` | |
+| GET | `/servers/{name}/updates` | installed build, newest build, newer Minecraft versions |
+| POST | `/servers/{name}/update` | `{version?}`: newest build of the current (or given) version; stops/restarts a running server |
 | POST | `/servers/{name}/command` | `{command}` |
 | GET | `/servers/{name}/logs` | `?tail=200` or `?after=<seq>` |
 | GET/PATCH/PUT | `/servers/{name}/properties` | read server.properties / `{set: {k: v}, remove: [k]}` (keeps comments & order) / `{raw}` replaces the file. `server-port` stays in sync with mcsd's port |
@@ -203,6 +212,7 @@ take `?token=` instead.
 | GET | `/versions/{kind}` | available versions |
 | GET/POST | `/java`, `/java/install` | runtimes / `{major}` |
 | GET | `/system` | host info and proxy settings |
+| GET/PUT | `/settings/proxy` | proxy settings + state / change them (applied live, saved to config.toml) |
 
 ## License
 

@@ -79,19 +79,17 @@ impl DaemonConfig {
             // New installs get the proxy; upgraded ones opt in.
             proxy: ProxyConfig { enabled: true, ..Default::default() },
         };
-        let body = format!(
-            "# mcsd daemon configuration (restart the daemon after editing)\n\
-             # bind: address of the API/dashboard. Exposing it beyond 127.0.0.1 gives\n\
-             #       remote console access to anyone holding the token; use a TLS proxy.\n\
-             # [proxy]: players join every server through one port, routed by hostname:\n\
-             #       <server>.<domain>, or the first part of any hostname when domain = \"\".\n\
-             #       default_server gets everything else (\"\" = the only server, if just one).\n\
-             {}",
-            toml::to_string_pretty(&cfg)?
-        );
+        cfg.save(paths)?;
+        Ok(cfg)
+    }
+
+    /// Write the whole file (comments other than the header are not kept).
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        let file = paths.config_file();
+        let body = format!("{HEADER}{}", toml::to_string_pretty(self)?);
         write_atomic(&file, body.as_bytes())?;
         restrict_permissions(&file);
-        Ok(cfg)
+        Ok(())
     }
 
     /// URL a local client should use to reach the daemon.
@@ -100,6 +98,16 @@ impl DaemonConfig {
         format!("http://{bind}")
     }
 }
+
+const HEADER: &str = "\
+# mcsd daemon configuration (restart the daemon after editing by hand)
+# bind: address of the API/dashboard. Exposing it beyond 127.0.0.1 gives
+#       remote console access to anyone holding the token; use a TLS proxy.
+# [proxy]: players join every server through one port, routed by hostname:
+#       <server>.<domain>, or the first part of any hostname when domain = \"\".
+#       default_server gets everything else (\"\" = the only server, if just one).
+#       Also editable in the dashboard (Settings), which applies it right away.
+";
 
 fn random_token() -> String {
     let bytes: [u8; 24] = rand::random();

@@ -251,6 +251,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{name}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install the newest build (of the current or another Minecraft version) in
+         *     the background. A running server is stopped first and started again after.
+         */
+        post: operations["update_server_jar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{name}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the server could be updated to (looks up the newest builds and versions). */
+        get: operations["server_updates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Minecraft proxy's settings and state. */
+        get: operations["get_proxy_settings"];
+        /** Change the proxy's settings: applied right away and saved to config.toml. */
+        put: operations["put_proxy_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -401,11 +456,28 @@ export interface components {
              */
             enabled: boolean;
         };
+        /** @description The proxy's settings and what it is doing. */
+        ProxyStatus: {
+            config: components["schemas"]["ProxyConfig"];
+            /** @description Address the proxy is accepting players on; null when it is off. */
+            listening: string | null;
+            /**
+             * @description Running servers whose PROXY protocol setting changes on their next
+             *     restart (until then, players may not get in or their IPs are hidden).
+             */
+            restart_needed: string[];
+        };
         ServerConfig: {
             /** @description Restart (with backoff) when the process crashes. */
             auto_restart: boolean;
             /** @description Start when the daemon starts. */
             autostart: boolean;
+            /**
+             * @description Installed build within `version` (Paper build number, Fabric loader
+             *     version). None for vanilla/custom, or installs made before mcsd
+             *     recorded it.
+             */
+            build: string | null;
             /** Format: int64 */
             created_at: number;
             /**
@@ -501,6 +573,28 @@ export interface components {
             proxy: components["schemas"]["ProxyConfig"];
             /** Format: int64 */
             total_memory_bytes: number;
+            version: string;
+        };
+        UpdateBody: {
+            /** @description Minecraft version to switch to; omitted: the newest build of the current one. */
+            version?: string | null;
+        };
+        /** @description Newer jars available for a server. */
+        UpdateInfo: {
+            /**
+             * @description Installed build (Paper build number, Fabric loader version); null when
+             *     unknown or not applicable (vanilla).
+             */
+            build: string | null;
+            /** @description A different build of the installed version is available. */
+            build_update: boolean;
+            /** @description Newest build of the installed Minecraft version. */
+            latest_build: string | null;
+            /** @description Minecraft versions newer than the installed one, newest first. */
+            newer_versions: string[];
+            /** @description false for custom servers: mcsd can't update their jar. */
+            supported: boolean;
+            /** @description Installed Minecraft version. */
             version: string;
         };
         UpdateRequest: {
@@ -1120,6 +1214,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_server_jar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    server_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proxy_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyStatus"];
+                };
+            };
+        };
+    };
+    put_proxy_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyConfig"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyStatus"];
                 };
             };
             /** @description Error */

@@ -759,6 +759,144 @@
         }
       }
     },
+    "/api/servers/{name}/update": {
+      "post": {
+        "summary": "Install the newest build (of the current or another Minecraft version) in\nthe background. A running server is stopped first and started again after.",
+        "operationId": "update_server_jar",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/updates": {
+      "get": {
+        "summary": "What the server could be updated to (looks up the newest builds and versions).",
+        "operationId": "server_updates",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/proxy": {
+      "get": {
+        "summary": "The Minecraft proxy's settings and state.",
+        "operationId": "get_proxy_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change the proxy's settings: applied right away and saved to config.toml.",
+        "operationId": "put_proxy_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/system": {
       "get": {
         "summary": "The machine the daemon runs on.",
@@ -1132,12 +1270,41 @@
           }
         }
       },
+      "ProxyStatus": {
+        "type": "object",
+        "description": "The proxy's settings and what it is doing.",
+        "required": [
+          "config",
+          "listening",
+          "restart_needed"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ProxyConfig"
+          },
+          "listening": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Address the proxy is accepting players on; null when it is off."
+          },
+          "restart_needed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Running servers whose PROXY protocol setting changes on their next\nrestart (until then, players may not get in or their IPs are hidden)."
+          }
+        }
+      },
       "ServerConfig": {
         "type": "object",
         "required": [
           "name",
           "kind",
           "version",
+          "build",
           "memory_mb",
           "port",
           "java_major",
@@ -1163,6 +1330,13 @@
           "autostart": {
             "type": "boolean",
             "description": "Start when the daemon starts."
+          },
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed build within `version` (Paper build number, Fabric loader\nversion). None for vanilla/custom, or installs made before mcsd\nrecorded it."
           },
           "created_at": {
             "type": "integer",
@@ -1429,6 +1603,65 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateBody": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Minecraft version to switch to; omitted: the newest build of the current one."
+          }
+        }
+      },
+      "UpdateInfo": {
+        "type": "object",
+        "description": "Newer jars available for a server.",
+        "required": [
+          "version",
+          "build",
+          "latest_build",
+          "build_update",
+          "newer_versions",
+          "supported"
+        ],
+        "properties": {
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed build (Paper build number, Fabric loader version); null when\nunknown or not applicable (vanilla)."
+          },
+          "build_update": {
+            "type": "boolean",
+            "description": "A different build of the installed version is available."
+          },
+          "latest_build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Newest build of the installed Minecraft version."
+          },
+          "newer_versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Minecraft versions newer than the installed one, newest first."
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "false for custom servers: mcsd can't update their jar."
+          },
+          "version": {
+            "type": "string",
+            "description": "Installed Minecraft version."
           }
         }
       },

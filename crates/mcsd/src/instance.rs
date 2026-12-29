@@ -44,8 +44,8 @@ pub struct Ctx {
     pub http: reqwest::Client,
     pub providers: Providers,
     pub java: Java,
-    /// The Minecraft proxy's settings, when it is enabled.
-    pub proxy: Option<ProxyConfig>,
+    /// The Minecraft proxy's settings (changeable from the dashboard).
+    proxy: RwLock<ProxyConfig>,
     persist_tx: mpsc::UnboundedSender<()>,
 }
 
@@ -53,7 +53,7 @@ impl Ctx {
     pub fn new(
         paths: Paths,
         http: reqwest::Client,
-        proxy: Option<ProxyConfig>,
+        proxy: ProxyConfig,
         persist_tx: mpsc::UnboundedSender<()>,
     ) -> Self {
         Self {
@@ -61,9 +61,21 @@ impl Ctx {
             java: Java::new(paths.clone(), http.clone()),
             paths,
             http,
-            proxy,
+            proxy: RwLock::new(proxy),
             persist_tx,
         }
+    }
+    /// The proxy's settings when it is enabled.
+    pub fn proxy(&self) -> Option<ProxyConfig> {
+        let p = self.proxy.read().unwrap();
+        p.enabled.then(|| p.clone())
+    }
+    /// The proxy's settings, enabled or not.
+    pub fn proxy_config(&self) -> ProxyConfig {
+        self.proxy.read().unwrap().clone()
+    }
+    pub fn set_proxy_config(&self, cfg: ProxyConfig) {
+        *self.proxy.write().unwrap() = cfg;
     }
     /// Ask the manager to write the registry (debounced).
     pub fn request_persist(&self) {
@@ -112,6 +124,9 @@ struct Runtime {
     cpu: f32,
     mem: u64,
     progress: Option<String>,
+    /// The process was started expecting a PROXY protocol header. Can differ
+    /// from the config until the next restart.
+    proxy_protocol: bool,
     /// Fires the supervisor's kill path (or cuts a restart backoff short).
     kill_tx: Option<oneshot::Sender<()>>,
 }
@@ -234,10 +249,16 @@ impl Instance {
         self.rt.lock().unwrap().in_backoff
     }
 
+    /// Whether the running process expects a PROXY protocol header: what it
+    /// was started with, not what the config says now.
+    pub fn proxy_protocol_active(&self) -> bool {
+        self.rt.lock().unwrap().proxy_protocol
+    }
+
     pub fn info(&self) -> ServerInfo {
         let config = self.config();
-        let addresses = match &self.ctx.proxy {
-            Some(p) => proxy::addresses(p, &config),
+        let addresses = match self.ctx.proxy() {
+            Some(p) => proxy::addresses(&p, &config),
             None => vec![],
         };
         let status = self.status();
@@ -366,7 +387,7 @@ impl Instance {
         };
         let jar = dir.join(&cfg.jar);
 
-        let java_major = match cfg.kind {
+        let (java_major, build) = match cfg.kind {
             ServerKind::Custom => {
                 if let Some(src) = jar_source {
                     progress(format!("Copying {} -> {}", src.display(), jar.display()));
@@ -377,17 +398,18 @@ impl Instance {
                 if !jar.is_file() {
                     bail!("no server jar: put your jar at {}", jar.display());
                 }
-                match cfg.java_major {
+                let major = match cfg.java_major {
                     Some(m) => m,
                     None => self.ctx.providers.mojang_java_major(&cfg.version).await.unwrap_or(21),
-                }
+                };
+                (major, None)
             }
             kind => {
                 progress(format!("Resolving {kind} {}...", cfg.version));
                 let r = self.ctx.providers.resolve(kind, &cfg.version).await?;
                 progress(format!("Downloading {}...", r.label));
                 download::download(&self.ctx.http, &r.url, &jar, r.checksum.as_ref(), &progress).await?;
-                r.java_major
+                (r.java_major, r.build)
             }
         };
 
@@ -413,6 +435,7 @@ impl Instance {
         self.update_config(|c| {
             c.installed = true;
             c.java_major = Some(java_major);
+            c.build = build;
         });
         Ok(())
     }
@@ -462,6 +485,42 @@ impl Instance {
                 Err(e)
             }
         }
+    }
+
+    /// Install the newest build of `version` (a different Minecraft version
+    /// or the current one). A running server is stopped first and started
+    /// again afterwards.
+    pub async fn update(self: &Arc<Self>, version: String) -> Result<()> {
+        let _op = self.op.lock().await;
+        let status = self.status();
+        if status == Status::Installing {
+            bail!("server '{}' is already installing", self.name);
+        }
+        let restart = status.is_active() || (status == Status::Crashed && self.in_backoff());
+        let old = self.config().version;
+        self.sys(if version == old {
+            format!("Updating to the latest {old} build...")
+        } else {
+            format!("Updating from {old} to {version}...")
+        });
+        if restart {
+            self.stop_inner(false).await?;
+            if !matches!(self.status(), Status::Stopped | Status::Crashed | Status::Error) {
+                bail!("the server did not stop; update cancelled");
+            }
+        }
+        self.update_config(|c| {
+            if c.version != version {
+                c.version = version;
+                c.java_major = None; // the new version may need another Java
+            }
+            c.installed = false; // also makes the next start retry if the download fails
+        });
+        self.install_inner(None).await?;
+        if restart {
+            self.start_inner().await?;
+        }
+        Ok(())
     }
 
     /// Graceful stop requested by a user.
@@ -593,7 +652,7 @@ impl Instance {
             bail!("server jar {} is missing (reinstall the server)", dir.join(&cfg.jar).display());
         }
         // The server must expect the PROXY header exactly when the proxy sends one.
-        let proxy_protocol = self.ctx.proxy.is_some() && cfg.proxy_protocol;
+        let proxy_protocol = self.ctx.proxy().is_some() && cfg.proxy_protocol;
         match proxy::sync_paper_config(&dir, cfg.kind, proxy_protocol) {
             Ok(Some(msg)) => self.sys(msg),
             Ok(None) => {}
@@ -649,6 +708,7 @@ impl Instance {
             rt.kill_tx = Some(kill_tx);
             rt.cpu = 0.0;
             rt.mem = 0;
+            rt.proxy_protocol = proxy_protocol;
         }
         self.update_config(|c| c.last_pid = pid);
         Ok(RunningProc { child, kill_rx, pumps })

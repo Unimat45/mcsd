@@ -32,8 +32,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
     let cfg = DaemonConfig::load_or_init(&paths)?;
     let bind = bind_override.unwrap_or_else(|| cfg.bind.clone());
     let http = download::http_client()?;
-    let proxy_cfg = cfg.proxy.enabled.then(|| cfg.proxy.clone());
-    let mgr = Manager::load(paths.clone(), http, proxy_cfg.clone()).await?;
+    let mgr = Manager::load(paths.clone(), http, cfg.proxy.clone()).await?;
 
     let listener = TcpListener::bind(&bind)
         .await
@@ -49,20 +48,14 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
     }
 
     // Bound before servers start, so a port clash shows up right away.
-    let proxy_task = match &proxy_cfg {
-        Some(p) => {
-            let listener = TcpListener::bind(&p.bind).await.with_context(|| {
-                format!("the Minecraft proxy cannot listen on {} (is a server or another program using it? Change [proxy] bind in config.toml, or set enabled = false)", p.bind)
-            })?;
-            tracing::info!("Minecraft proxy listening on {}", listener.local_addr()?);
-            let default = p.default_server.trim();
-            if !default.is_empty() && mgr.get(default).is_none() {
-                tracing::warn!("[proxy] default_server '{default}' does not exist");
-            }
-            Some(tokio::spawn(proxy::run(listener, mgr.clone())))
-        }
-        None => None,
-    };
+    let proxy = Arc::new(proxy::Control::new(mgr.clone(), paths.clone(), addr.to_string()));
+    proxy.start().await.map_err(|e| {
+        anyhow::anyhow!("{e:#}. Change [proxy] bind in config.toml, or set enabled = false there to start without the proxy")
+    })?;
+    let default = cfg.proxy.default_server.trim();
+    if cfg.proxy.enabled && !default.is_empty() && mgr.get(default).is_none() {
+        tracing::warn!("[proxy] default_server '{default}' does not exist");
+    }
 
     mgr.spawn_stats();
     {
@@ -72,6 +65,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
 
     let app = api::router(AppState {
         mgr: mgr.clone(),
+        proxy: proxy.clone(),
         token: Arc::new(cfg.token.clone()),
     });
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
@@ -93,9 +87,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
 
     tracing::info!("shutting down: stopping servers gracefully (Ctrl+C again to force)");
     mgr.shutdown().await;
-    if let Some(t) = proxy_task {
-        t.abort();
-    }
+    proxy.stop().await;
     let _ = stop_tx.send(());
     // Open console websockets would otherwise hold graceful shutdown forever.
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;

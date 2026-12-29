@@ -67,6 +67,26 @@ pub struct UpdateRequest {
     pub proxy_protocol: Option<bool>,
 }
 
+/// Newer jars available for a server.
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+pub struct UpdateInfo {
+    /// Installed Minecraft version.
+    pub version: String,
+    /// Installed build (Paper build number, Fabric loader version); null when
+    /// unknown or not applicable (vanilla).
+    #[schema(required = true)]
+    pub build: Option<String>,
+    /// Newest build of the installed Minecraft version.
+    #[schema(required = true)]
+    pub latest_build: Option<String>,
+    /// A different build of the installed version is available.
+    pub build_update: bool,
+    /// Minecraft versions newer than the installed one, newest first.
+    pub newer_versions: Vec<String>,
+    /// false for custom servers: mcsd can't update their jar.
+    pub supported: bool,
+}
+
 /// How to change a server.properties file.
 pub enum PropertiesEdit {
     /// Change/add some keys and remove others; everything else is preserved.
@@ -97,7 +117,7 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub async fn load(paths: Paths, http: reqwest::Client, proxy: Option<ProxyConfig>) -> Result<Arc<Self>> {
+    pub async fn load(paths: Paths, http: reqwest::Client, proxy: ProxyConfig) -> Result<Arc<Self>> {
         let (persist_tx, mut persist_rx) = mpsc::unbounded_channel();
         let ctx = Arc::new(Ctx::new(paths, http, proxy, persist_tx));
         let mut map = BTreeMap::new();
@@ -224,6 +244,7 @@ impl Manager {
             name: req.name.clone(),
             kind,
             version,
+            build: None,
             memory_mb,
             port,
             java_major: req.java_major,
@@ -450,7 +471,7 @@ impl Manager {
 
     /// The port the Minecraft proxy listens on, when it is enabled.
     fn proxy_port(&self) -> Option<u16> {
-        self.ctx.proxy.as_ref().and_then(ProxyConfig::port)
+        self.ctx.proxy().as_ref().and_then(ProxyConfig::port)
     }
 
     fn free_port(&self) -> u16 {
@@ -486,12 +507,12 @@ impl Manager {
         Ok(list)
     }
 
-    /// Enabling the proxy on an existing install: a server sitting on its
-    /// port (usually 25565) moves to a free one before anything starts.
-    async fn move_off_proxy_port(&self) {
+    /// Enabling the proxy on an existing install: a stopped server sitting on
+    /// its port (usually 25565) moves to a free one.
+    pub async fn move_off_proxy_port(&self) {
         let Some(proxy_port) = self.proxy_port() else { return };
         for inst in self.list() {
-            if inst.config().port != proxy_port {
+            if inst.config().port != proxy_port || inst.status().is_active() {
                 continue;
             }
             let port = self.free_port();
@@ -512,7 +533,7 @@ impl Manager {
 
     /// The server a player's connection goes to, from the hostname they typed.
     pub fn route(&self, host: &str) -> Option<Arc<Instance>> {
-        let proxy = self.ctx.proxy.as_ref()?;
+        let proxy = self.ctx.proxy()?;
         let servers = self.instances.read().unwrap();
         let name = crate::proxy::route(
             host,
@@ -521,6 +542,70 @@ impl Manager {
             proxy.default_server.trim(),
         )?;
         servers.get(&name).cloned()
+    }
+
+    /// What can be installed instead of the current jar.
+    pub async fn updates(&self, name: &str) -> Result<UpdateInfo> {
+        let inst = self.get(name).context("no such server")?;
+        let cfg = inst.config();
+        let mut info = UpdateInfo {
+            version: cfg.version.clone(),
+            build: cfg.build.clone(),
+            latest_build: None,
+            build_update: false,
+            newer_versions: vec![],
+            supported: cfg.kind != ServerKind::Custom,
+        };
+        if !info.supported {
+            return Ok(info);
+        }
+        let current = crate::providers::version_key(&cfg.version);
+        info.newer_versions = self
+            .ctx
+            .providers
+            .versions(cfg.kind)
+            .await?
+            .into_iter()
+            .filter(|v| crate::providers::version_key(v) > current)
+            .collect();
+        if cfg.kind != ServerKind::Vanilla {
+            // A version can vanish from the API (e.g. a dropped pre-release):
+            // then there is just no newer build to offer.
+            if let Ok(r) = self.ctx.providers.resolve(cfg.kind, &cfg.version).await {
+                info.build_update = r.build.is_some() && r.build != cfg.build;
+                info.latest_build = r.build;
+            }
+        }
+        Ok(info)
+    }
+
+    /// Check an update can be done, then do it in the background (stop,
+    /// download, start again if it was running). `version` defaults to the
+    /// current one, i.e. its newest build.
+    pub async fn start_update(&self, name: &str, version: Option<String>) -> Result<Arc<Instance>> {
+        let inst = self.get(name).context("no such server")?;
+        let cfg = inst.config();
+        if cfg.kind == ServerKind::Custom {
+            bail!("custom servers bring their own jar: replace {} to update", inst.dir().join(&cfg.jar).display());
+        }
+        if inst.status() == Status::Installing {
+            bail!("server '{name}' is already installing");
+        }
+        let version = version
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(cfg.version);
+        let resolved = self.ctx.providers.resolve(cfg.kind, &version).await?;
+        if let Some(m) = cfg.java_override {
+            crate::java::check_override(m, resolved.java_major)?;
+        }
+        let bg = inst.clone();
+        tokio::spawn(async move {
+            if let Err(e) = bg.update(version).await {
+                bg.sys(format!("Update failed: {e:#}"));
+            }
+        });
+        Ok(inst)
     }
 
     /// Sample CPU/memory of running servers every 2 seconds.

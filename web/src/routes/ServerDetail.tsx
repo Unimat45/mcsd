@@ -3,18 +3,20 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, client, type ServerInfo, unwrap } from "~/api/client";
-import { cacheServer, serverQuery, systemQuery, versionsQuery } from "~/api/queries";
+import { cacheServer, serverQuery, systemQuery, updatesQuery } from "~/api/queries";
 import { Console } from "~/components/Console";
 import { JavaSelect } from "~/components/JavaSelect";
 import { PropertiesEditor } from "~/components/PropertiesEditor";
 import { ServerActions } from "~/components/ServerActions";
 import { StatusBadge } from "~/components/StatusBadge";
+import { VersionPanel } from "~/components/VersionPanel";
 import { fmtMB, fmtUptime, isActive } from "~/lib/format";
 
-type Tab = "console" | "properties" | "settings";
+type Tab = "console" | "version" | "properties" | "settings";
 
 const tabs: { id: Tab; label: string }[] = [
     { id: "console", label: "Console" },
+    { id: "version", label: "Version" },
     { id: "properties", label: "server.properties" },
     { id: "settings", label: "Settings" },
 ];
@@ -22,7 +24,6 @@ const tabs: { id: Tab; label: string }[] = [
 interface Form {
     memory_mb: string;
     port: string;
-    version: string;
     autostart: boolean;
     auto_restart: boolean;
     stop_timeout_secs: string;
@@ -36,7 +37,6 @@ interface Form {
 const toForm = (s: ServerInfo): Form => ({
     memory_mb: String(s.memory_mb),
     port: String(s.port),
-    version: s.version,
     autostart: s.autostart,
     auto_restart: s.auto_restart,
     stop_timeout_secs: String(s.stop_timeout_secs),
@@ -57,6 +57,8 @@ function ServerView({ name }: { name: string }) {
     const navigate = useNavigate();
     const { data: server, error } = useQuery(serverQuery(name));
     const proxy = useQuery(systemQuery()).data?.proxy;
+    const updates = useQuery({ ...updatesQuery(name), enabled: !!server && server.kind !== "custom" }).data;
+    const updateAvailable = !!updates && (updates.build_update || updates.newer_versions.length > 0);
 
     const [tab, setTab] = useState<Tab>("console");
     const [form, setForm] = useState<Form | null>(null);
@@ -73,11 +75,6 @@ function ServerView({ name }: { name: string }) {
         }
     }, [server]);
 
-    const versions = useQuery({
-        ...versionsQuery(server?.kind ?? "paper"),
-        enabled: !!server && server.kind !== "custom",
-    }).data;
-
     const openTab = (t: Tab) => {
         // server.properties edits can change the port: refresh the settings form.
         if (t === "settings" && server) setForm(toForm(server));
@@ -93,7 +90,6 @@ function ServerView({ name }: { name: string }) {
                     body: {
                         memory_mb: Number(f.memory_mb),
                         port: Number(f.port),
-                        version: f.version,
                         autostart: f.autostart,
                         auto_restart: f.auto_restart,
                         stop_timeout_secs: Number(f.stop_timeout_secs),
@@ -117,12 +113,6 @@ function ServerView({ name }: { name: string }) {
             setSaveMsg(isActive(s.status) ? "Saved — applies on next restart." : "Saved.");
         },
         onError: (e) => setSaveMsg(`Error: ${e.message}`),
-    });
-
-    const reinstall = useMutation({
-        mutationFn: () => unwrap(client.POST("/api/servers/{name}/reinstall", { params: { path: { name } } })),
-        onSuccess: (s) => cacheServer(qc, s),
-        onError: (e) => setDangerError(e.message),
     });
 
     const remove = useMutation({
@@ -173,12 +163,6 @@ function ServerView({ name }: { name: string }) {
         save.mutate(form);
     };
 
-    const confirmReinstall = () => {
-        if (!confirm(`Re-download the server jar for ${name}? World data is kept.`)) return;
-        setDangerError("");
-        reinstall.mutate();
-    };
-
     const confirmRemove = () => {
         const msg = deleteFiles
             ? `Delete ${name} AND all its files (world included)? This cannot be undone.`
@@ -199,6 +183,14 @@ function ServerView({ name }: { name: string }) {
                     <div className="flex items-center gap-3">
                         <h1 className="text-2xl font-semibold tracking-tight">{server.name}</h1>
                         <StatusBadge status={server.status} />
+                        {updateAvailable && tab !== "version" && (
+                            <button
+                                className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25"
+                                onClick={() => openTab("version")}
+                            >
+                                Update available
+                            </button>
+                        )}
                     </div>
                     <p className="mt-1 text-sm text-zinc-400 capitalize">
                         {server.kind} {server.version} · port {server.port} · Java {server.java_major ?? "?"}
@@ -275,13 +267,15 @@ function ServerView({ name }: { name: string }) {
                 <Console name={name} active={isActive(server.status)} />
             </div>
 
+            {tab === "version" && <VersionPanel server={server} />}
+
             {tab === "properties" && <PropertiesEditor name={name} running={isActive(server.status)} />}
 
             {tab === "settings" && form && (
                 <div className="grid gap-6 lg:grid-cols-3">
                     <form className="card space-y-4 p-6 lg:col-span-2" onSubmit={submit}>
                         <h2 className="font-semibold">Settings</h2>
-                        <div className="grid gap-4 sm:grid-cols-3">
+                        <div className="grid gap-4 sm:grid-cols-2">
                             <div>
                                 <label className="label" htmlFor="mem">
                                     Memory (MB)
@@ -309,35 +303,6 @@ function ServerView({ name }: { name: string }) {
                                     value={form.port}
                                     onChange={(e) => field("port", e.target.value)}
                                 />
-                            </div>
-                            <div>
-                                <label className="label" htmlFor="ver">
-                                    Version
-                                </label>
-                                {server.kind === "custom" || !versions?.length ? (
-                                    <input
-                                        id="ver"
-                                        className="input"
-                                        value={form.version}
-                                        onChange={(e) => field("version", e.target.value)}
-                                        disabled={!stopped}
-                                    />
-                                ) : (
-                                    <select
-                                        id="ver"
-                                        className="input"
-                                        value={form.version}
-                                        onChange={(e) => field("version", e.target.value)}
-                                        disabled={!stopped}
-                                        title={stopped ? "" : "Stop the server to change version"}
-                                    >
-                                        {versions.map((v) => (
-                                            <option key={v} value={v}>
-                                                {v}
-                                            </option>
-                                        ))}
-                                    </select>
-                                )}
                             </div>
                         </div>
                         <div>
@@ -486,13 +451,6 @@ function ServerView({ name }: { name: string }) {
                         </div>
                         <div className="card space-y-4 border-red-950 p-6">
                             <h2 className="font-semibold text-red-300">Danger zone</h2>
-                            <button
-                                className="btn btn-ghost w-full"
-                                disabled={!stopped || server.kind === "custom"}
-                                onClick={confirmReinstall}
-                            >
-                                Re-download server jar
-                            </button>
                             <label className="flex items-center gap-2 text-sm">
                                 <input
                                     type="checkbox"
