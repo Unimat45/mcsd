@@ -20,6 +20,9 @@ pub struct Resolved {
     pub java_major: u32,
     /// Human description of what was resolved (e.g. "paper 1.21.4 build 232").
     pub label: String,
+    /// Build within the Minecraft version: Paper build number, Fabric loader
+    /// version. None for vanilla.
+    pub build: Option<String>,
 }
 
 pub struct Providers {
@@ -123,6 +126,7 @@ impl Providers {
                     checksum: server["sha1"].as_str().map(|s| Checksum::Sha1(s.into())),
                     java_major: v["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32,
                     label: format!("vanilla {version}"),
+                    build: None,
                 })
             }
             ServerKind::Paper => {
@@ -144,6 +148,7 @@ impl Providers {
                     checksum: dl["checksums"]["sha256"].as_str().map(|s| Checksum::Sha256(s.into())),
                     java_major,
                     label: format!("paper {version} build {}", build["id"]),
+                    build: Some(build["id"].to_string()),
                 })
             }
             ServerKind::Fabric => {
@@ -163,6 +168,7 @@ impl Providers {
                     checksum: None,
                     java_major: self.mojang_java_major(version).await?,
                     label: format!("fabric {version} (loader {loader})"),
+                    build: Some(loader),
                 })
             }
             ServerKind::Custom => bail!("custom servers bring their own jar"),

@@ -9,6 +9,7 @@ use crate::config::DaemonConfig;
 use crate::download;
 use crate::manager::Manager;
 use crate::paths::Paths;
+use crate::proxy;
 use anyhow::{Context, Result, bail};
 use std::future::Future;
 use std::sync::Arc;
@@ -29,9 +30,9 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
     }
 
     let cfg = DaemonConfig::load_or_init(&paths)?;
-    let bind = bind_override.unwrap_or_else(|| cfg.bind.clone());
+    let bind = bind_override.unwrap_or_else(|| cfg.effective_bind());
     let http = download::http_client()?;
-    let mgr = Manager::load(paths.clone(), http).await?;
+    let mgr = Manager::load(paths.clone(), http, cfg.proxy.clone()).await?;
 
     let listener = TcpListener::bind(&bind)
         .await
@@ -46,6 +47,16 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
         );
     }
 
+    // Bound before servers start, so a port clash shows up right away.
+    let proxy = Arc::new(proxy::Control::new(mgr.clone(), paths.clone(), addr.to_string()));
+    proxy.start().await.map_err(|e| {
+        anyhow::anyhow!("{e:#}. Change [proxy] bind in config.toml, or set enabled = false there to start without the proxy")
+    })?;
+    let default = cfg.proxy.default_server.trim();
+    if cfg.proxy.enabled && !default.is_empty() && mgr.get(default).is_none() {
+        tracing::warn!("[proxy] default_server '{default}' does not exist");
+    }
+
     mgr.spawn_stats();
     {
         let mgr = mgr.clone();
@@ -54,6 +65,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
 
     let app = api::router(AppState {
         mgr: mgr.clone(),
+        proxy: proxy.clone(),
         token: Arc::new(cfg.token.clone()),
     });
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
@@ -75,6 +87,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
 
     tracing::info!("shutting down: stopping servers gracefully (Ctrl+C again to force)");
     mgr.shutdown().await;
+    proxy.stop().await;
     let _ = stop_tx.send(());
     // Open console websockets would otherwise hold graceful shutdown forever.
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;

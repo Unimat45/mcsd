@@ -1,0 +1,21 @@
+# docker compose up -d --build
+# Then get the dashboard token with: docker compose exec mcsd mcsd dashboard
+services:
+  mcsd:
+    build: .
+    image: mcsd
+    container_name: mcsd
+    restart: unless-stopped
+    # mcsd stops every server gracefully (worlds are saved) on `docker stop`;
+    # big worlds need more than Docker's default 10 seconds.
+    stop_grace_period: 2m
+    ports:
+      - "8765:8765" # dashboard + API (anyone with the token gets console access)
+      - "25565:25565" # Minecraft: every server behind one port, routed by hostname
+    environment:
+      TZ: America/Toronto
+    volumes:
+      - mcsd-data:/data
+
+volumes:
+  mcsd-data:

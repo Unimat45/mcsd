@@ -28,7 +28,7 @@ pub struct Cli {
 pub enum Cmd {
     /// Run the daemon in the foreground
     Daemon {
-        /// Listen address (overrides config.toml), e.g. 127.0.0.1:8765
+        /// Listen address (overrides config.toml and MCSD_BIND), e.g. 127.0.0.1:8765
         #[arg(long)]
         bind: Option<String>,
     },
@@ -49,6 +49,28 @@ pub enum Cmd {
     Kill { name: String },
     /// Re-download the server jar (e.g. latest Paper build)
     Reinstall { name: String },
+    /// Show or change the whitelist, operators and bans, e.g. `mcsd players survival whitelist-add Steve`
+    Players {
+        name: String,
+        /// What to do (omit to list everything)
+        #[arg(value_enum)]
+        action: Option<crate::players::PlayerActionKind>,
+        /// Player name, or IP address for ban-ip / pardon-ip
+        target: Option<String>,
+        /// Shown to the player (ban, ban-ip, kick)
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Update to the newest build, or to another Minecraft version (stops and restarts a running server)
+    Update {
+        name: String,
+        /// Minecraft version to switch to (default: newest build of the current one)
+        #[arg(long)]
+        version: Option<String>,
+        /// Only show what is available
+        #[arg(long)]
+        check: bool,
+    },
     /// Delete a server from the registry
     #[command(alias = "rm")]
     Remove {
@@ -126,6 +148,12 @@ pub struct CreateArgs {
     /// Run on exactly this Java version (downloaded if missing), whatever the Minecraft version asks for
     #[arg(long)]
     pub java: Option<u32>,
+    /// Extra hostname the proxy routes to this server (repeatable)
+    #[arg(long = "hostname", value_name = "HOST")]
+    pub hostnames: Vec<String>,
+    /// Pass players' real IPs with the PROXY protocol (default: on for Paper)
+    #[arg(long, value_name = "BOOL")]
+    pub proxy_protocol: Option<bool>,
 }
 
 #[derive(Args)]
@@ -156,6 +184,12 @@ pub struct SetArgs {
     /// Run on exactly this Java version (0 = automatic)
     #[arg(long)]
     pub java: Option<u32>,
+    /// Hostname the proxy routes to this server (repeatable; replaces the list, "" clears it)
+    #[arg(long = "hostname", value_name = "HOST")]
+    pub hostnames: Option<Vec<String>>,
+    /// Pass players' real IPs with the PROXY protocol
+    #[arg(long, value_name = "BOOL")]
+    pub proxy_protocol: Option<bool>,
 }
 
 #[derive(Subcommand)]
@@ -258,6 +292,7 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
                 "memory_mb": a.memory, "port": a.port, "accept_eula": true,
                 "autostart": a.autostart, "start": a.start, "java_major": a.java_major,
                 "java_path": a.java_path, "java_override": a.java, "jar_source": jar_source,
+                "hostnames": a.hostnames, "proxy_protocol": a.proxy_protocol,
             });
             let s = c.post("/servers", body).await?;
             println!(
@@ -267,6 +302,10 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
                 s["version"].as_str().unwrap_or_default(),
                 s["port"]
             );
+            if let Some(addrs) = s["addresses"].as_array().filter(|a| !a.is_empty()) {
+                let addrs: Vec<&str> = addrs.iter().filter_map(Value::as_str).collect();
+                println!("Players join at: {}", addrs.join(", "));
+            }
             println!("Follow progress with: mcsd logs {} -f", a.name);
         }
         Cmd::Start { name } => action(&c, &name, "start", "Started").await?,
@@ -274,6 +313,42 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
         Cmd::Restart { name } => action(&c, &name, "restart", "Restarted").await?,
         Cmd::Kill { name } => action(&c, &name, "kill", "Killed").await?,
         Cmd::Reinstall { name } => action(&c, &name, "reinstall", "Reinstalling").await?,
+        Cmd::Players { name, action, target, reason } => {
+            let view = match action {
+                None => c.get(&format!("/servers/{name}/players")).await?,
+                Some(kind) => {
+                    use crate::players::PlayerActionKind as K;
+                    let is_ip = matches!(kind, K::BanIp | K::PardonIp);
+                    let needs_target = !matches!(kind, K::WhitelistOn | K::WhitelistOff | K::EnforceOn | K::EnforceOff);
+                    if needs_target && target.is_none() {
+                        bail!("give a {}", if is_ip { "IP address" } else { "player name" });
+                    }
+                    let body = json!({
+                        "action": serde_json::to_value(kind)?,
+                        "name": if is_ip { None } else { target.clone() },
+                        "ip": if is_ip { target.clone() } else { None },
+                        "reason": reason,
+                    });
+                    let v = c.post(&format!("/servers/{name}/players"), body).await?;
+                    println!(
+                        "{}",
+                        if v["mode"] == "live" { "Done." } else { "Saved: applies when the server starts." }
+                    );
+                    v
+                }
+            };
+            print_players(&view);
+        }
+        Cmd::Update { name, version, check } => {
+            if check {
+                let u = c.get(&format!("/servers/{name}/updates")).await?;
+                print_updates(&u);
+            } else {
+                let s = c.post(&format!("/servers/{name}/update"), json!({ "version": version })).await?;
+                println!("Updating '{name}' in the background (status: {}).", s["status"].as_str().unwrap_or("?"));
+                println!("Follow progress with: mcsd logs {name} -f");
+            }
+        }
         Cmd::Remove { name, delete_files } => {
             c.call(Method::DELETE, &format!("/servers/{name}?delete_files={delete_files}"), None)
                 .await?;
@@ -312,6 +387,8 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
             put("java_path", json!(a.java_path));
             put("java_major", json!(a.java_major));
             put("java_override", json!(a.java));
+            put("hostnames", json!(a.hostnames));
+            put("proxy_protocol", json!(a.proxy_protocol));
             if body.is_empty() {
                 bail!("nothing to change (see `mcsd set --help`)");
             }
@@ -353,7 +430,8 @@ fn print_dashboard_info(cfg: &DaemonConfig, paths: &Paths) {
     eprintln!("Dashboard login token:");
     println!("{}", cfg.token);
     eprintln!();
-    match cfg.bind.parse::<SocketAddr>() {
+    let bind = cfg.effective_bind();
+    match bind.parse::<SocketAddr>() {
         Ok(addr) if addr.ip().is_loopback() => {
             let port = addr.port();
             eprintln!("Dashboard: http://{addr} (only reachable from this machine)");
@@ -369,8 +447,11 @@ fn print_dashboard_info(cfg: &DaemonConfig, paths: &Paths) {
         }
         Ok(addr) if addr.ip().is_unspecified() => {
             eprintln!("Dashboard: http://<this-machine's-address>:{}", addr.port());
+            if std::env::var_os("MCSD_BIND").is_some() {
+                eprintln!("(in a container: use the host port you published for {})", addr.port());
+            }
         }
-        _ => eprintln!("Dashboard: http://{}", cfg.bind),
+        _ => eprintln!("Dashboard: http://{bind}"),
     }
 }
 
@@ -460,15 +541,56 @@ fn print_table(servers: &[Value]) {
     }
 }
 
+fn print_players(v: &Value) {
+    let names = |k: &str, f: &dyn Fn(&Value) -> String| -> String {
+        let items: Vec<String> = v[k].as_array().into_iter().flatten().map(f).collect();
+        if items.is_empty() { "-".into() } else { items.join(", ") }
+    };
+    let s = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().to_string();
+    let on = |k: &str| if v[k] == true { "on" } else { "off" };
+    println!("online:     {}", names("online", &|e| e.as_str().unwrap_or_default().to_string()));
+    println!("whitelist:  {} (enforce: {})  {}", on("whitelist_enabled"), on("enforce_whitelist"), names("whitelist", &|e| s(e, "name")));
+    println!("operators:  {}", names("ops", &|e| format!("{} (level {})", s(e, "name"), e["level"])));
+    println!("bans:       {}", names("bans", &|e| format!("{} ({})", s(e, "name"), s(e, "reason"))));
+    println!("IP bans:    {}", names("ip_bans", &|e| format!("{} ({})", s(e, "ip"), s(e, "reason"))));
+}
+
+fn print_updates(u: &Value) {
+    if u["supported"] != true {
+        println!("Custom server: replace its jar by hand to update.");
+        return;
+    }
+    let build = u["build"].as_str().unwrap_or("unknown");
+    match (u["build_update"] == true, u["latest_build"].as_str()) {
+        (true, Some(latest)) => println!("{}: build {build} installed, build {latest} available", u["version"].as_str().unwrap_or("?")),
+        (false, Some(_)) => println!("{}: build {build}, up to date", u["version"].as_str().unwrap_or("?")),
+        _ => println!("{}: installed", u["version"].as_str().unwrap_or("?")),
+    }
+    let newer: Vec<&str> = u["newer_versions"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if newer.is_empty() {
+        println!("No newer Minecraft version.");
+    } else {
+        println!("Newer Minecraft versions: {}", newer.join(", "));
+        println!("(switching upgrades the world for good: back up the server folder first)");
+    }
+}
+
 fn print_info(s: &Value) {
     let field = |k: &str| match &s[k] {
         Value::Null => "-".to_string(),
         Value::String(x) => x.clone(),
         other => other.to_string(),
     };
-    println!("{} ({} {})", field("name"), field("kind"), field("version"));
+    let build = s["build"].as_str().map(|b| format!(" build {b}")).unwrap_or_default();
+    println!("{} ({} {}{build})", field("name"), field("kind"), field("version"));
+    let list = |k: &str| {
+        let items: Vec<&str> = s[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if items.is_empty() { "-".to_string() } else { items.join(", ") }
+    };
     println!("  status:       {}", field("status"));
     println!("  port:         {}", field("port"));
+    println!("  join at:      {}", list("addresses"));
+    println!("  hostnames:    {}   proxy_protocol: {}", list("hostnames"), field("proxy_protocol"));
     println!("  memory:       {} / {} MB (process / heap)", megabytes(s["memory_bytes"].as_u64().unwrap_or(0)), field("memory_mb"));
     println!("  players:      {}", s["players"].as_array().map(|p| p.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|x| !x.is_empty()).unwrap_or("-".into()));
     println!("  uptime:       {}", human_secs(s["uptime_secs"].as_i64()));

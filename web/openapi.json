@@ -450,6 +450,90 @@
         }
       }
     },
+    "/api/servers/{name}/players": {
+      "get": {
+        "summary": "Whitelist, operators, bans and who is online.",
+        "operationId": "get_players",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayersView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Change the whitelist, operators or bans, or kick a player. Running servers\nget the console command (applied at once); stopped servers get their files\nedited (applied on the next start). Returns the updated lists.",
+        "operationId": "player_action",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayersView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servers/{name}/properties": {
       "get": {
         "summary": "Read server.properties.",
@@ -759,6 +843,144 @@
         }
       }
     },
+    "/api/servers/{name}/update": {
+      "post": {
+        "summary": "Install the newest build (of the current or another Minecraft version) in\nthe background. A running server is stopped first and started again after.",
+        "operationId": "update_server_jar",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{name}/updates": {
+      "get": {
+        "summary": "What the server could be updated to (looks up the newest builds and versions).",
+        "operationId": "server_updates",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/proxy": {
+      "get": {
+        "summary": "The Minecraft proxy's settings and state.",
+        "operationId": "get_proxy_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change the proxy's settings: applied right away and saved to config.toml.",
+        "operationId": "put_proxy_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/system": {
       "get": {
         "summary": "The machine the daemon runs on.",
@@ -820,6 +1042,40 @@
   },
   "components": {
     "schemas": {
+      "Ban": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid",
+          "reason",
+          "created",
+          "source",
+          "expires"
+        ],
+        "properties": {
+          "created": {
+            "type": "string",
+            "description": "\"yyyy-MM-dd HH:mm:ss ±zzzz\", as Minecraft writes it."
+          },
+          "expires": {
+            "type": "string",
+            "description": "\"forever\" or a date."
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "Who banned them (a player name, \"Server\" or \"mcsd\")."
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
       "CommandBody": {
         "type": "object",
         "required": [
@@ -842,6 +1098,13 @@
           },
           "autostart": {
             "type": "boolean"
+          },
+          "hostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra hostnames the proxy routes to this server."
           },
           "jar_source": {
             "type": [
@@ -908,6 +1171,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "proxy_protocol": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Defaults to on for Paper, off otherwise."
+          },
           "start": {
             "type": "boolean",
             "description": "Start the server as soon as the install finishes."
@@ -920,6 +1190,14 @@
             "description": "Defaults to the latest release for the kind."
           }
         }
+      },
+      "EditMode": {
+        "type": "string",
+        "enum": [
+          "live",
+          "files",
+          "busy"
+        ]
       },
       "ErrorBody": {
         "type": "object",
@@ -944,6 +1222,33 @@
             "type": "boolean"
           },
           "version": {
+            "type": "string"
+          }
+        }
+      },
+      "IpBan": {
+        "type": "object",
+        "required": [
+          "ip",
+          "reason",
+          "created",
+          "source",
+          "expires"
+        ],
+        "properties": {
+          "created": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
             "type": "string"
           }
         }
@@ -1011,6 +1316,156 @@
             "type": "integer",
             "format": "int64",
             "description": "Unix epoch milliseconds."
+          }
+        }
+      },
+      "Operator": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid",
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Permission level, 1-4 (4 = every command).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
+      "Player": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
+      "PlayerAction": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PlayerActionKind"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP address (ban_ip / pardon_ip)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Player name (all actions except the on/off switches and IP bans)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown to the player (ban, ban_ip, kick)."
+          }
+        }
+      },
+      "PlayerActionKind": {
+        "type": "string",
+        "enum": [
+          "whitelist_add",
+          "whitelist_remove",
+          "whitelist_on",
+          "whitelist_off",
+          "enforce_on",
+          "enforce_off",
+          "op",
+          "deop",
+          "ban",
+          "pardon",
+          "ban_ip",
+          "pardon_ip",
+          "kick"
+        ]
+      },
+      "PlayersView": {
+        "type": "object",
+        "required": [
+          "mode",
+          "online",
+          "online_mode",
+          "whitelist_enabled",
+          "enforce_whitelist",
+          "whitelist",
+          "ops",
+          "bans",
+          "ip_bans"
+        ],
+        "properties": {
+          "bans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ban"
+            }
+          },
+          "enforce_whitelist": {
+            "type": "boolean",
+            "description": "`enforce-whitelist`: turning the whitelist on kicks players who aren't on it."
+          },
+          "ip_bans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IpBan"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/EditMode",
+            "description": "How changes are made right now."
+          },
+          "online": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Players online now (running servers only)."
+          },
+          "online_mode": {
+            "type": "boolean",
+            "description": "`online-mode` in server.properties: player IDs come from Mojang."
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Operator"
+            }
+          },
+          "whitelist": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Player"
+            }
+          },
+          "whitelist_enabled": {
+            "type": "boolean",
+            "description": "`white-list`: only listed players can join."
           }
         }
       },
@@ -1093,12 +1548,66 @@
           }
         }
       },
+      "ProxyConfig": {
+        "type": "object",
+        "description": "`[proxy]` in config.toml. Read once at daemon start.",
+        "properties": {
+          "bind": {
+            "type": "string",
+            "default": "0.0.0.0:25565"
+          },
+          "default_server": {
+            "type": "string",
+            "description": "Server for hostnames that match nothing (e.g. a bare IP). Empty: the\nonly server, if there is exactly one.",
+            "default": ""
+          },
+          "domain": {
+            "type": "string",
+            "description": "With a domain, `<server>.<domain>` routes to `<server>`. Empty: the\nfirst label of any hostname is used (`survival.10.0.0.5.nip.io`).",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Listen for players on `bind` and route each connection to a server by\nthe hostname the player typed. Servers keep their own ports internally.",
+            "default": false
+          }
+        }
+      },
+      "ProxyStatus": {
+        "type": "object",
+        "description": "The proxy's settings and what it is doing.",
+        "required": [
+          "config",
+          "listening",
+          "restart_needed"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ProxyConfig"
+          },
+          "listening": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Address the proxy is accepting players on; null when it is off."
+          },
+          "restart_needed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Running servers whose PROXY protocol setting changes on their next\nrestart (until then, players may not get in or their IPs are hidden)."
+          }
+        }
+      },
       "ServerConfig": {
         "type": "object",
         "required": [
           "name",
           "kind",
           "version",
+          "build",
           "memory_mb",
           "port",
           "java_major",
@@ -1109,6 +1618,8 @@
           "autostart",
           "auto_restart",
           "stop_timeout_secs",
+          "hostnames",
+          "proxy_protocol",
           "installed",
           "was_running",
           "last_pid",
@@ -1123,9 +1634,23 @@
             "type": "boolean",
             "description": "Start when the daemon starts."
           },
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed build within `version` (Paper build number, Fabric loader\nversion). None for vanilla/custom, or installs made before mcsd\nrecorded it."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "hostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra hostnames the proxy routes to this server, on top of\n`<name>.<domain>`."
           },
           "installed": {
             "type": "boolean"
@@ -1189,6 +1714,10 @@
             "format": "int32",
             "minimum": 0
           },
+          "proxy_protocol": {
+            "type": "boolean",
+            "description": "The proxy starts each connection with a PROXY protocol header so the\nserver sees players' real IPs. mcsd turns it on in Paper's config;\nother servers need it set up by hand (Fabric: a mod)."
+          },
           "stop_timeout_secs": {
             "type": "integer",
             "format": "int64",
@@ -1223,9 +1752,17 @@
               "last_error",
               "last_exit",
               "progress",
-              "dir"
+              "dir",
+              "addresses"
             ],
             "properties": {
+              "addresses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Hostnames players can join through the proxy (empty when it is off,\nor when only the first-label rule applies)."
+              },
               "cpu_percent": {
                 "type": "number",
                 "format": "float",
@@ -1336,7 +1873,8 @@
           "data_dir",
           "cpus",
           "total_memory_bytes",
-          "available_memory_bytes"
+          "available_memory_bytes",
+          "proxy"
         ],
         "properties": {
           "arch": {
@@ -1357,6 +1895,10 @@
           "os": {
             "type": "string"
           },
+          "proxy": {
+            "$ref": "#/components/schemas/ProxyConfig",
+            "description": "The Minecraft proxy (`[proxy]` in config.toml)."
+          },
           "total_memory_bytes": {
             "type": "integer",
             "format": "int64",
@@ -1364,6 +1906,65 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateBody": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Minecraft version to switch to; omitted: the newest build of the current one."
+          }
+        }
+      },
+      "UpdateInfo": {
+        "type": "object",
+        "description": "Newer jars available for a server.",
+        "required": [
+          "version",
+          "build",
+          "latest_build",
+          "build_update",
+          "newer_versions",
+          "supported"
+        ],
+        "properties": {
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed build (Paper build number, Fabric loader version); null when\nunknown or not applicable (vanilla)."
+          },
+          "build_update": {
+            "type": "boolean",
+            "description": "A different build of the installed version is available."
+          },
+          "latest_build": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Newest build of the installed Minecraft version."
+          },
+          "newer_versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Minecraft versions newer than the installed one, newest first."
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "false for custom servers: mcsd can't update their jar."
+          },
+          "version": {
+            "type": "string",
+            "description": "Installed Minecraft version."
           }
         }
       },
@@ -1381,6 +1982,16 @@
               "boolean",
               "null"
             ]
+          },
+          "hostnames": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the list; empty clears it."
           },
           "java_major": {
             "type": [
@@ -1430,6 +2041,12 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "proxy_protocol": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "stop_timeout_secs": {
             "type": [

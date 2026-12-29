@@ -47,6 +47,12 @@ pub struct ServerConfig {
     pub name: String,
     pub kind: ServerKind,
     pub version: String,
+    /// Installed build within `version` (Paper build number, Fabric loader
+    /// version). None for vanilla/custom, or installs made before mcsd
+    /// recorded it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub build: Option<String>,
     pub memory_mb: u32,
     pub port: u16,
     /// Java feature version the server needs (resolved at install time).
@@ -81,6 +87,17 @@ pub struct ServerConfig {
     #[serde(default = "default_stop_timeout")]
     #[schema(required = true)]
     pub stop_timeout_secs: u64,
+    /// Extra hostnames the proxy routes to this server, on top of
+    /// `<name>.<domain>`.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub hostnames: Vec<String>,
+    /// The proxy starts each connection with a PROXY protocol header so the
+    /// server sees players' real IPs. mcsd turns it on in Paper's config;
+    /// other servers need it set up by hand (Fabric: a mod).
+    #[serde(default)]
+    #[schema(required = true)]
+    pub proxy_protocol: bool,
     #[serde(default)]
     #[schema(required = true)]
     pub installed: bool,
@@ -134,4 +151,29 @@ pub fn validate_name(name: &str) -> Result<()> {
         bail!("'{name}' is a reserved file name on Windows");
     }
     Ok(())
+}
+
+/// Clean up hostnames typed by a user: lowercase, no trailing dot, no
+/// duplicates, empty entries dropped.
+pub fn normalize_hostnames(list: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for h in list {
+        let h = h.trim().trim_end_matches('.').to_ascii_lowercase();
+        if h.is_empty() {
+            continue;
+        }
+        let ok = h.len() <= 253
+            && h.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+        if !ok {
+            bail!("invalid hostname '{h}'");
+        }
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    Ok(out)
 }

@@ -1,0 +1,10 @@
+/target
+**/node_modules/
+/web/build
+/.dev
+.git/
+.github/
+.eslintcache
+compose.yaml
+Dockerfile
+.dockerignore

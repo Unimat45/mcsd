@@ -28,6 +28,29 @@ export const versionsQuery = (kind: Kind) =>
         staleTime: 5 * 60_000,
     });
 
+/** Looks up newer builds/versions online (the daemon caches the lookups for 10 minutes). */
+export const updatesQuery = (name: string) =>
+    queryOptions({
+        queryKey: ["updates", name],
+        queryFn: () => unwrap(client.GET("/api/servers/{name}/updates", { params: { path: { name } } })),
+        staleTime: 5 * 60_000,
+        retry: false,
+    });
+
+/** Whitelist, operators, bans and who's online; polled so joins and console changes show up. */
+export const playersQuery = (name: string) =>
+    queryOptions({
+        queryKey: ["players", name],
+        queryFn: () => unwrap(client.GET("/api/servers/{name}/players", { params: { path: { name } } })),
+        refetchInterval: 3000,
+    });
+
+export const proxySettingsQuery = () =>
+    queryOptions({
+        queryKey: ["proxy-settings"],
+        queryFn: () => unwrap(client.GET("/api/settings/proxy")),
+    });
+
 export const systemQuery = () =>
     queryOptions({
         queryKey: ["system"],

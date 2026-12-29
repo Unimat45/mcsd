@@ -9,6 +9,7 @@
 //! A server stops by getting `stop` on stdin, which saves the world. Signals
 //! are only a fallback because they don't behave the same on every OS.
 
+use crate::config::ProxyConfig;
 use crate::download;
 use crate::java::{self, Java};
 use crate::logbuf::{self, LogBuffer, LogLine, RotatingFile, Stream};
@@ -17,6 +18,7 @@ use crate::paths::Paths;
 use crate::procutil;
 use crate::properties;
 use crate::providers::Providers;
+use crate::proxy;
 use crate::registry::{ServerConfig, ServerKind};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -42,18 +44,38 @@ pub struct Ctx {
     pub http: reqwest::Client,
     pub providers: Providers,
     pub java: Java,
+    /// The Minecraft proxy's settings (changeable from the dashboard).
+    proxy: RwLock<ProxyConfig>,
     persist_tx: mpsc::UnboundedSender<()>,
 }
 
 impl Ctx {
-    pub fn new(paths: Paths, http: reqwest::Client, persist_tx: mpsc::UnboundedSender<()>) -> Self {
+    pub fn new(
+        paths: Paths,
+        http: reqwest::Client,
+        proxy: ProxyConfig,
+        persist_tx: mpsc::UnboundedSender<()>,
+    ) -> Self {
         Self {
             providers: Providers::new(http.clone()),
             java: Java::new(paths.clone(), http.clone()),
             paths,
             http,
+            proxy: RwLock::new(proxy),
             persist_tx,
         }
+    }
+    /// The proxy's settings when it is enabled.
+    pub fn proxy(&self) -> Option<ProxyConfig> {
+        let p = self.proxy.read().unwrap();
+        p.enabled.then(|| p.clone())
+    }
+    /// The proxy's settings, enabled or not.
+    pub fn proxy_config(&self) -> ProxyConfig {
+        self.proxy.read().unwrap().clone()
+    }
+    pub fn set_proxy_config(&self, cfg: ProxyConfig) {
+        *self.proxy.write().unwrap() = cfg;
     }
     /// Ask the manager to write the registry (debounced).
     pub fn request_persist(&self) {
@@ -102,6 +124,9 @@ struct Runtime {
     cpu: f32,
     mem: u64,
     progress: Option<String>,
+    /// The process was started expecting a PROXY protocol header. Can differ
+    /// from the config until the next restart.
+    proxy_protocol: bool,
     /// Fires the supervisor's kill path (or cuts a restart backoff short).
     kill_tx: Option<oneshot::Sender<()>>,
 }
@@ -140,6 +165,9 @@ pub struct ServerInfo {
     #[schema(required = true)]
     pub progress: Option<String>,
     pub dir: String,
+    /// Hostnames players can join through the proxy (empty when it is off,
+    /// or when only the first-label rule applies).
+    pub addresses: Vec<String>,
 }
 
 pub struct Instance {
@@ -221,8 +249,18 @@ impl Instance {
         self.rt.lock().unwrap().in_backoff
     }
 
+    /// Whether the running process expects a PROXY protocol header: what it
+    /// was started with, not what the config says now.
+    pub fn proxy_protocol_active(&self) -> bool {
+        self.rt.lock().unwrap().proxy_protocol
+    }
+
     pub fn info(&self) -> ServerInfo {
         let config = self.config();
+        let addresses = match self.ctx.proxy() {
+            Some(p) => proxy::addresses(&p, &config),
+            None => vec![],
+        };
         let status = self.status();
         let rt = self.rt.lock().unwrap();
         ServerInfo {
@@ -239,6 +277,7 @@ impl Instance {
             last_exit: rt.last_exit.clone(),
             progress: rt.progress.clone(),
             dir: self.dir().display().to_string(),
+            addresses,
         }
     }
 
@@ -348,7 +387,7 @@ impl Instance {
         };
         let jar = dir.join(&cfg.jar);
 
-        let java_major = match cfg.kind {
+        let (java_major, build) = match cfg.kind {
             ServerKind::Custom => {
                 if let Some(src) = jar_source {
                     progress(format!("Copying {} -> {}", src.display(), jar.display()));
@@ -359,17 +398,18 @@ impl Instance {
                 if !jar.is_file() {
                     bail!("no server jar: put your jar at {}", jar.display());
                 }
-                match cfg.java_major {
+                let major = match cfg.java_major {
                     Some(m) => m,
                     None => self.ctx.providers.mojang_java_major(&cfg.version).await.unwrap_or(21),
-                }
+                };
+                (major, None)
             }
             kind => {
                 progress(format!("Resolving {kind} {}...", cfg.version));
                 let r = self.ctx.providers.resolve(kind, &cfg.version).await?;
                 progress(format!("Downloading {}...", r.label));
                 download::download(&self.ctx.http, &r.url, &jar, r.checksum.as_ref(), &progress).await?;
-                r.java_major
+                (r.java_major, r.build)
             }
         };
 
@@ -395,6 +435,7 @@ impl Instance {
         self.update_config(|c| {
             c.installed = true;
             c.java_major = Some(java_major);
+            c.build = build;
         });
         Ok(())
     }
@@ -444,6 +485,42 @@ impl Instance {
                 Err(e)
             }
         }
+    }
+
+    /// Install the newest build of `version` (a different Minecraft version
+    /// or the current one). A running server is stopped first and started
+    /// again afterwards.
+    pub async fn update(self: &Arc<Self>, version: String) -> Result<()> {
+        let _op = self.op.lock().await;
+        let status = self.status();
+        if status == Status::Installing {
+            bail!("server '{}' is already installing", self.name);
+        }
+        let restart = status.is_active() || (status == Status::Crashed && self.in_backoff());
+        let old = self.config().version;
+        self.sys(if version == old {
+            format!("Updating to the latest {old} build...")
+        } else {
+            format!("Updating from {old} to {version}...")
+        });
+        if restart {
+            self.stop_inner(false).await?;
+            if !matches!(self.status(), Status::Stopped | Status::Crashed | Status::Error) {
+                bail!("the server did not stop; update cancelled");
+            }
+        }
+        self.update_config(|c| {
+            if c.version != version {
+                c.version = version;
+                c.java_major = None; // the new version may need another Java
+            }
+            c.installed = false; // also makes the next start retry if the download fails
+        });
+        self.install_inner(None).await?;
+        if restart {
+            self.start_inner().await?;
+        }
+        Ok(())
     }
 
     /// Graceful stop requested by a user.
@@ -526,6 +603,11 @@ impl Instance {
         }
     }
 
+    /// Hold off start/stop/install while editing the server's files.
+    pub async fn lock_lifecycle(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.op.lock().await
+    }
+
     pub async fn send_command(&self, command: &str) -> Result<()> {
         let command = command.trim();
         if command.is_empty() {
@@ -573,6 +655,13 @@ impl Instance {
         let dir = self.dir();
         if !dir.join(&cfg.jar).is_file() {
             bail!("server jar {} is missing (reinstall the server)", dir.join(&cfg.jar).display());
+        }
+        // The server must expect the PROXY header exactly when the proxy sends one.
+        let proxy_protocol = self.ctx.proxy().is_some() && cfg.proxy_protocol;
+        match proxy::sync_paper_config(&dir, cfg.kind, proxy_protocol) {
+            Ok(Some(msg)) => self.sys(msg),
+            Ok(None) => {}
+            Err(e) => self.sys(format!("Could not update Paper's PROXY protocol setting: {e:#}")),
         }
 
         let mut args = vec![
@@ -624,6 +713,7 @@ impl Instance {
             rt.kill_tx = Some(kill_tx);
             rt.cpu = 0.0;
             rt.mem = 0;
+            rt.proxy_protocol = proxy_protocol;
         }
         self.update_config(|c| c.last_pid = pid);
         Ok(RunningProc { child, kill_rx, pumps })

@@ -164,6 +164,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{name}/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whitelist, operators, bans and who is online. */
+        get: operations["get_players"];
+        put?: never;
+        /**
+         * Change the whitelist, operators or bans, or kick a player. Running servers
+         *     get the console command (applied at once); stopped servers get their files
+         *     edited (applied on the next start). Returns the updated lists.
+         */
+        post: operations["player_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{name}/properties": {
         parameters: {
             query?: never;
@@ -251,6 +273,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{name}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install the newest build (of the current or another Minecraft version) in
+         *     the background. A running server is stopped first and started again after.
+         */
+        post: operations["update_server_jar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{name}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the server could be updated to (looks up the newest builds and versions). */
+        get: operations["server_updates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Minecraft proxy's settings and state. */
+        get: operations["get_proxy_settings"];
+        /** Change the proxy's settings: applied right away and saved to config.toml. */
+        put: operations["put_proxy_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -289,12 +366,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Ban: {
+            /** @description "yyyy-MM-dd HH:mm:ss ±zzzz", as Minecraft writes it. */
+            created: string;
+            /** @description "forever" or a date. */
+            expires: string;
+            name: string;
+            reason: string;
+            /** @description Who banned them (a player name, "Server" or "mcsd"). */
+            source: string;
+            uuid: string;
+        };
         CommandBody: {
             command: string;
         };
         CreateRequest: {
             accept_eula?: boolean;
             autostart?: boolean;
+            /** @description Extra hostnames the proxy routes to this server. */
+            hostnames?: string[];
             /** @description Custom servers: path (on the daemon's machine) of a jar to copy in. */
             jar_source?: string | null;
             /** Format: int32 */
@@ -312,11 +402,15 @@ export interface components {
             name: string;
             /** Format: int32 */
             port?: number | null;
+            /** @description Defaults to on for Paper, off otherwise. */
+            proxy_protocol?: boolean | null;
             /** @description Start the server as soon as the install finishes. */
             start?: boolean;
             /** @description Defaults to the latest release for the kind. */
             version?: string | null;
         };
+        /** @enum {string} */
+        EditMode: "live" | "files" | "busy";
         /** @description Body of every error response. */
         ErrorBody: {
             error: string;
@@ -324,6 +418,13 @@ export interface components {
         Health: {
             ok: boolean;
             version: string;
+        };
+        IpBan: {
+            created: string;
+            expires: string;
+            ip: string;
+            reason: string;
+            source: string;
         };
         JavaInstallBody: {
             /** Format: int32 */
@@ -347,6 +448,46 @@ export interface components {
              * @description Unix epoch milliseconds.
              */
             ts: number;
+        };
+        Operator: {
+            /**
+             * Format: int32
+             * @description Permission level, 1-4 (4 = every command).
+             */
+            level: number;
+            name: string;
+            uuid: string;
+        };
+        Player: {
+            name: string;
+            uuid: string;
+        };
+        PlayerAction: {
+            action: components["schemas"]["PlayerActionKind"];
+            /** @description IP address (ban_ip / pardon_ip). */
+            ip?: string | null;
+            /** @description Player name (all actions except the on/off switches and IP bans). */
+            name?: string | null;
+            /** @description Shown to the player (ban, ban_ip, kick). */
+            reason?: string | null;
+        };
+        /** @enum {string} */
+        PlayerActionKind: "whitelist_add" | "whitelist_remove" | "whitelist_on" | "whitelist_off" | "enforce_on" | "enforce_off" | "op" | "deop" | "ban" | "pardon" | "ban_ip" | "pardon_ip" | "kick";
+        PlayersView: {
+            bans: components["schemas"]["Ban"][];
+            /** @description `enforce-whitelist`: turning the whitelist on kicks players who aren't on it. */
+            enforce_whitelist: boolean;
+            ip_bans: components["schemas"]["IpBan"][];
+            /** @description How changes are made right now. */
+            mode: components["schemas"]["EditMode"];
+            /** @description Players online now (running servers only). */
+            online: string[];
+            /** @description `online-mode` in server.properties: player IDs come from Mojang. */
+            online_mode: boolean;
+            ops: components["schemas"]["Operator"][];
+            whitelist: components["schemas"]["Player"][];
+            /** @description `white-list`: only listed players can join. */
+            whitelist_enabled: boolean;
         };
         PropertiesPatch: {
             remove?: string[];
@@ -374,13 +515,58 @@ export interface components {
             key: string;
             value: string;
         };
+        /** @description `[proxy]` in config.toml. Read once at daemon start. */
+        ProxyConfig: {
+            /** @default 0.0.0.0:25565 */
+            bind: string;
+            /**
+             * @description Server for hostnames that match nothing (e.g. a bare IP). Empty: the
+             *     only server, if there is exactly one.
+             * @default
+             */
+            default_server: string;
+            /**
+             * @description With a domain, `<server>.<domain>` routes to `<server>`. Empty: the
+             *     first label of any hostname is used (`survival.10.0.0.5.nip.io`).
+             * @default
+             */
+            domain: string;
+            /**
+             * @description Listen for players on `bind` and route each connection to a server by
+             *     the hostname the player typed. Servers keep their own ports internally.
+             * @default false
+             */
+            enabled: boolean;
+        };
+        /** @description The proxy's settings and what it is doing. */
+        ProxyStatus: {
+            config: components["schemas"]["ProxyConfig"];
+            /** @description Address the proxy is accepting players on; null when it is off. */
+            listening: string | null;
+            /**
+             * @description Running servers whose PROXY protocol setting changes on their next
+             *     restart (until then, players may not get in or their IPs are hidden).
+             */
+            restart_needed: string[];
+        };
         ServerConfig: {
             /** @description Restart (with backoff) when the process crashes. */
             auto_restart: boolean;
             /** @description Start when the daemon starts. */
             autostart: boolean;
+            /**
+             * @description Installed build within `version` (Paper build number, Fabric loader
+             *     version). None for vanilla/custom, or installs made before mcsd
+             *     recorded it.
+             */
+            build: string | null;
             /** Format: int64 */
             created_at: number;
+            /**
+             * @description Extra hostnames the proxy routes to this server, on top of
+             *     `<name>.<domain>`.
+             */
+            hostnames: string[];
             installed: boolean;
             jar: string;
             /**
@@ -410,6 +596,12 @@ export interface components {
             /** Format: int32 */
             port: number;
             /**
+             * @description The proxy starts each connection with a PROXY protocol header so the
+             *     server sees players' real IPs. mcsd turns it on in Paper's config;
+             *     other servers need it set up by hand (Fabric: a mod).
+             */
+            proxy_protocol: boolean;
+            /**
              * Format: int64
              * @description Seconds to wait after sending `stop` before killing the process.
              */
@@ -419,6 +611,11 @@ export interface components {
             was_running: boolean;
         };
         ServerInfo: components["schemas"]["ServerConfig"] & {
+            /**
+             * @description Hostnames players can join through the proxy (empty when it is off,
+             *     or when only the first-label rule applies).
+             */
+            addresses: string[];
             /**
              * Format: float
              * @description Percent of one core (like `top`): can exceed 100.
@@ -454,13 +651,39 @@ export interface components {
             cpus: number;
             data_dir: string;
             os: string;
+            /** @description The Minecraft proxy (`[proxy]` in config.toml). */
+            proxy: components["schemas"]["ProxyConfig"];
             /** Format: int64 */
             total_memory_bytes: number;
+            version: string;
+        };
+        UpdateBody: {
+            /** @description Minecraft version to switch to; omitted: the newest build of the current one. */
+            version?: string | null;
+        };
+        /** @description Newer jars available for a server. */
+        UpdateInfo: {
+            /**
+             * @description Installed build (Paper build number, Fabric loader version); null when
+             *     unknown or not applicable (vanilla).
+             */
+            build: string | null;
+            /** @description A different build of the installed version is available. */
+            build_update: boolean;
+            /** @description Newest build of the installed Minecraft version. */
+            latest_build: string | null;
+            /** @description Minecraft versions newer than the installed one, newest first. */
+            newer_versions: string[];
+            /** @description false for custom servers: mcsd can't update their jar. */
+            supported: boolean;
+            /** @description Installed Minecraft version. */
             version: string;
         };
         UpdateRequest: {
             auto_restart?: boolean | null;
             autostart?: boolean | null;
+            /** @description Replaces the list; empty clears it. */
+            hostnames?: string[] | null;
             /** Format: int32 */
             java_major?: number | null;
             /**
@@ -475,6 +698,7 @@ export interface components {
             memory_mb?: number | null;
             /** Format: int32 */
             port?: number | null;
+            proxy_protocol?: boolean | null;
             /** Format: int64 */
             stop_timeout_secs?: number | null;
             version?: string | null;
@@ -842,6 +1066,72 @@ export interface operations {
             };
         };
     };
+    get_players: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayersView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    player_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayersView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_properties: {
         parameters: {
             query?: never;
@@ -1072,6 +1362,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_server_jar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    server_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proxy_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyStatus"];
+                };
+            };
+        };
+    };
+    put_proxy_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyConfig"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyStatus"];
                 };
             };
             /** @description Error */

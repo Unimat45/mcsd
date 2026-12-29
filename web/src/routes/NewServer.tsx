@@ -163,7 +163,7 @@ export function NewServer() {
                             max="65535"
                             value={port}
                             onChange={(e) => setPort(e.target.value)}
-                            placeholder="auto (25565+)"
+                            placeholder="auto"
                         />
                     </div>
                 </div>

@@ -13,6 +13,51 @@ pub struct DaemonConfig {
     pub bind: String,
     /// Bearer token required by every API call (CLI and dashboard).
     pub token: String,
+    /// Minecraft proxy: one public port, players routed by hostname.
+    #[serde(default)]
+    pub proxy: ProxyConfig,
+}
+
+/// `[proxy]` in config.toml. Read once at daemon start.
+#[derive(Serialize, Deserialize, Clone, Debug, utoipa::ToSchema)]
+#[serde(default)]
+pub struct ProxyConfig {
+    /// Listen for players on `bind` and route each connection to a server by
+    /// the hostname the player typed. Servers keep their own ports internally.
+    pub enabled: bool,
+    pub bind: String,
+    /// With a domain, `<server>.<domain>` routes to `<server>`. Empty: the
+    /// first label of any hostname is used (`survival.10.0.0.5.nip.io`).
+    pub domain: String,
+    /// Server for hostnames that match nothing (e.g. a bare IP). Empty: the
+    /// only server, if there is exactly one.
+    pub default_server: String,
+}
+
+pub const DEFAULT_PROXY_BIND: &str = "0.0.0.0:25565";
+
+impl Default for ProxyConfig {
+    /// Configs written before the proxy existed keep working unchanged.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind: DEFAULT_PROXY_BIND.into(),
+            domain: String::new(),
+            default_server: String::new(),
+        }
+    }
+}
+
+impl ProxyConfig {
+    /// Port the proxy listens on, which servers must not use.
+    pub fn port(&self) -> Option<u16> {
+        self.bind.rsplit_once(':').and_then(|(_, p)| p.parse().ok())
+    }
+
+    /// Lowercased, without surrounding dots.
+    pub fn domain(&self) -> String {
+        self.domain.trim().trim_matches('.').to_ascii_lowercase()
+    }
 }
 
 fn default_bind() -> String {
@@ -31,25 +76,47 @@ impl DaemonConfig {
         let cfg = DaemonConfig {
             bind: default_bind(),
             token: random_token(),
+            // New installs get the proxy; upgraded ones opt in.
+            proxy: ProxyConfig { enabled: true, ..Default::default() },
         };
-        let body = format!(
-            "# mcsd daemon configuration\n\
-             # bind: address of the API/dashboard. Exposing it beyond 127.0.0.1 gives\n\
-             #       remote console access to anyone holding the token; use a TLS proxy.\n\
-             {}",
-            toml::to_string_pretty(&cfg)?
-        );
+        cfg.save(paths)?;
+        Ok(cfg)
+    }
+
+    /// Write the whole file (comments other than the header are not kept).
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        let file = paths.config_file();
+        let body = format!("{HEADER}{}", toml::to_string_pretty(self)?);
         write_atomic(&file, body.as_bytes())?;
         restrict_permissions(&file);
-        Ok(cfg)
+        Ok(())
+    }
+
+    /// Where the API listens: `MCSD_BIND` if set (Docker sets it), else
+    /// `bind`. The variable is never written to config.toml.
+    pub fn effective_bind(&self) -> String {
+        match std::env::var("MCSD_BIND") {
+            Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
+            _ => self.bind.clone(),
+        }
     }
 
     /// URL a local client should use to reach the daemon.
     pub fn local_url(&self) -> String {
-        let bind = self.bind.replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]");
+        let bind = self.effective_bind().replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]");
         format!("http://{bind}")
     }
 }
+
+const HEADER: &str = "\
+# mcsd daemon configuration (restart the daemon after editing by hand)
+# bind: address of the API/dashboard. Exposing it beyond 127.0.0.1 gives
+#       remote console access to anyone holding the token; use a TLS proxy.
+# [proxy]: players join every server through one port, routed by hostname:
+#       <server>.<domain>, or the first part of any hostname when domain = \"\".
+#       default_server gets everything else (\"\" = the only server, if just one).
+#       Also editable in the dashboard (Settings), which applies it right away.
+";
 
 fn random_token() -> String {
     let bytes: [u8; 24] = rand::random();

@@ -3,9 +3,12 @@
 //! since browsers can't set headers on them).
 
 use crate::instance::{Instance, ServerInfo};
+use crate::config::ProxyConfig;
 use crate::java::JavaRuntime;
 use crate::logbuf::{LogLine, Stream};
-use crate::manager::{CreateRequest, Manager, PropertiesEdit, PropertiesView, UpdateRequest};
+use crate::manager::{CreateRequest, Manager, PropertiesEdit, PropertiesView, UpdateInfo, UpdateRequest};
+use crate::players::{PlayerAction, PlayersView};
+use crate::proxy::{self, ProxyStatus};
 use crate::registry::ServerKind;
 use crate::web;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -26,6 +29,7 @@ use utoipa_axum::routes;
 #[derive(Clone)]
 pub struct AppState {
     pub mgr: Arc<Manager>,
+    pub proxy: Arc<proxy::Control>,
     pub token: Arc<String>,
 }
 
@@ -68,6 +72,9 @@ fn api_routes(state: Option<&AppState>) -> OpenApiRouter<AppState> {
         .routes(routes!(restart_server))
         .routes(routes!(kill_server))
         .routes(routes!(reinstall_server))
+        .routes(routes!(server_updates))
+        .routes(routes!(get_players, player_action))
+        .routes(routes!(update_server_jar))
         .routes(routes!(send_command))
         .routes(routes!(get_properties, patch_properties, put_properties))
         .routes(routes!(get_logs))
@@ -75,7 +82,8 @@ fn api_routes(state: Option<&AppState>) -> OpenApiRouter<AppState> {
         .routes(routes!(list_versions))
         .routes(routes!(list_java))
         .routes(routes!(install_java))
-        .routes(routes!(system_info));
+        .routes(routes!(system_info))
+        .routes(routes!(get_proxy_settings, put_proxy_settings));
     if let Some(state) = state {
         protected = protected.layer(middleware::from_fn_with_state(state.clone(), auth));
     }
@@ -318,6 +326,66 @@ async fn reinstall_server(State(s): State<AppState>, Path(name): Path<String>) -
     Ok(Json(inst.info()))
 }
 
+/// What the server could be updated to (looks up the newest builds and versions).
+#[utoipa::path(
+    get, path = "/servers/{name}/updates", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = UpdateInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn server_updates(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<UpdateInfo>> {
+    find(&s, &name)?;
+    Ok(Json(s.mgr.updates(&name).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct UpdateBody {
+    /// Minecraft version to switch to; omitted: the newest build of the current one.
+    version: Option<String>,
+}
+
+/// Install the newest build (of the current or another Minecraft version) in
+/// the background. A running server is stopped first and started again after.
+#[utoipa::path(
+    post, path = "/servers/{name}/update", params(("name" = String, Path, description = "Server name")), request_body = UpdateBody,
+    responses((status = 200, body = ServerInfo), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn update_server_jar(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<UpdateBody>,
+) -> ApiResult<Json<ServerInfo>> {
+    find(&s, &name)?;
+    let inst = s.mgr.start_update(&name, body.version).await?;
+    // Give the stop/install a moment to show up in the status.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    Ok(Json(inst.info()))
+}
+
+/// Whitelist, operators, bans and who is online.
+#[utoipa::path(
+    get, path = "/servers/{name}/players", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = PlayersView), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn get_players(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<PlayersView>> {
+    find(&s, &name)?;
+    Ok(Json(s.mgr.players(&name)?))
+}
+
+/// Change the whitelist, operators or bans, or kick a player. Running servers
+/// get the console command (applied at once); stopped servers get their files
+/// edited (applied on the next start). Returns the updated lists.
+#[utoipa::path(
+    post, path = "/servers/{name}/players", params(("name" = String, Path, description = "Server name")), request_body = PlayerAction,
+    responses((status = 200, body = PlayersView), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn player_action(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(action): Json<PlayerAction>,
+) -> ApiResult<Json<PlayersView>> {
+    find(&s, &name)?;
+    Ok(Json(s.mgr.player_action(&name, action).await?))
+}
+
 #[derive(Deserialize, ToSchema)]
 struct CommandBody {
     command: String,
@@ -520,6 +588,8 @@ struct SystemInfo {
     cpus: usize,
     total_memory_bytes: u64,
     available_memory_bytes: u64,
+    /// The Minecraft proxy (`[proxy]` in config.toml).
+    proxy: ProxyConfig,
 }
 
 /// The machine the daemon runs on.
@@ -540,7 +610,23 @@ async fn system_info(State(s): State<AppState>) -> Json<SystemInfo> {
         cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         total_memory_bytes: total,
         available_memory_bytes: available,
+        proxy: s.mgr.ctx.proxy_config(),
     })
+}
+
+/// The Minecraft proxy's settings and state.
+#[utoipa::path(get, path = "/settings/proxy", responses((status = 200, body = ProxyStatus)))]
+async fn get_proxy_settings(State(s): State<AppState>) -> Json<ProxyStatus> {
+    Json(s.proxy.status().await)
+}
+
+/// Change the proxy's settings: applied right away and saved to config.toml.
+#[utoipa::path(
+    put, path = "/settings/proxy", request_body = ProxyConfig,
+    responses((status = 200, body = ProxyStatus), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn put_proxy_settings(State(s): State<AppState>, Json(cfg): Json<ProxyConfig>) -> ApiResult<Json<ProxyStatus>> {
+    Ok(Json(s.proxy.apply(cfg).await?))
 }
 
 #[cfg(test)]
