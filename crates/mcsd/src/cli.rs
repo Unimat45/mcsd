@@ -28,7 +28,7 @@ pub struct Cli {
 pub enum Cmd {
     /// Run the daemon in the foreground
     Daemon {
-        /// Listen address (overrides config.toml), e.g. 127.0.0.1:8765
+        /// Listen address (overrides config.toml and MCSD_BIND), e.g. 127.0.0.1:8765
         #[arg(long)]
         bind: Option<String>,
     },
@@ -49,6 +49,18 @@ pub enum Cmd {
     Kill { name: String },
     /// Re-download the server jar (e.g. latest Paper build)
     Reinstall { name: String },
+    /// Show or change the whitelist, operators and bans, e.g. `mcsd players survival whitelist-add Steve`
+    Players {
+        name: String,
+        /// What to do (omit to list everything)
+        #[arg(value_enum)]
+        action: Option<crate::players::PlayerActionKind>,
+        /// Player name, or IP address for ban-ip / pardon-ip
+        target: Option<String>,
+        /// Shown to the player (ban, ban-ip, kick)
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Update to the newest build, or to another Minecraft version (stops and restarts a running server)
     Update {
         name: String,
@@ -301,6 +313,32 @@ pub async fn run(paths: Paths, cmd: Cmd) -> Result<()> {
         Cmd::Restart { name } => action(&c, &name, "restart", "Restarted").await?,
         Cmd::Kill { name } => action(&c, &name, "kill", "Killed").await?,
         Cmd::Reinstall { name } => action(&c, &name, "reinstall", "Reinstalling").await?,
+        Cmd::Players { name, action, target, reason } => {
+            let view = match action {
+                None => c.get(&format!("/servers/{name}/players")).await?,
+                Some(kind) => {
+                    use crate::players::PlayerActionKind as K;
+                    let is_ip = matches!(kind, K::BanIp | K::PardonIp);
+                    let needs_target = !matches!(kind, K::WhitelistOn | K::WhitelistOff | K::EnforceOn | K::EnforceOff);
+                    if needs_target && target.is_none() {
+                        bail!("give a {}", if is_ip { "IP address" } else { "player name" });
+                    }
+                    let body = json!({
+                        "action": serde_json::to_value(kind)?,
+                        "name": if is_ip { None } else { target.clone() },
+                        "ip": if is_ip { target.clone() } else { None },
+                        "reason": reason,
+                    });
+                    let v = c.post(&format!("/servers/{name}/players"), body).await?;
+                    println!(
+                        "{}",
+                        if v["mode"] == "live" { "Done." } else { "Saved: applies when the server starts." }
+                    );
+                    v
+                }
+            };
+            print_players(&view);
+        }
         Cmd::Update { name, version, check } => {
             if check {
                 let u = c.get(&format!("/servers/{name}/updates")).await?;
@@ -392,7 +430,8 @@ fn print_dashboard_info(cfg: &DaemonConfig, paths: &Paths) {
     eprintln!("Dashboard login token:");
     println!("{}", cfg.token);
     eprintln!();
-    match cfg.bind.parse::<SocketAddr>() {
+    let bind = cfg.effective_bind();
+    match bind.parse::<SocketAddr>() {
         Ok(addr) if addr.ip().is_loopback() => {
             let port = addr.port();
             eprintln!("Dashboard: http://{addr} (only reachable from this machine)");
@@ -408,8 +447,11 @@ fn print_dashboard_info(cfg: &DaemonConfig, paths: &Paths) {
         }
         Ok(addr) if addr.ip().is_unspecified() => {
             eprintln!("Dashboard: http://<this-machine's-address>:{}", addr.port());
+            if std::env::var_os("MCSD_BIND").is_some() {
+                eprintln!("(in a container: use the host port you published for {})", addr.port());
+            }
         }
-        _ => eprintln!("Dashboard: http://{}", cfg.bind),
+        _ => eprintln!("Dashboard: http://{bind}"),
     }
 }
 
@@ -497,6 +539,20 @@ fn print_table(servers: &[Value]) {
     for r in &rows {
         println!("{}", line(r.iter().map(String::as_str).collect()));
     }
+}
+
+fn print_players(v: &Value) {
+    let names = |k: &str, f: &dyn Fn(&Value) -> String| -> String {
+        let items: Vec<String> = v[k].as_array().into_iter().flatten().map(f).collect();
+        if items.is_empty() { "-".into() } else { items.join(", ") }
+    };
+    let s = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().to_string();
+    let on = |k: &str| if v[k] == true { "on" } else { "off" };
+    println!("online:     {}", names("online", &|e| e.as_str().unwrap_or_default().to_string()));
+    println!("whitelist:  {} (enforce: {})  {}", on("whitelist_enabled"), on("enforce_whitelist"), names("whitelist", &|e| s(e, "name")));
+    println!("operators:  {}", names("ops", &|e| format!("{} (level {})", s(e, "name"), e["level"])));
+    println!("bans:       {}", names("bans", &|e| format!("{} ({})", s(e, "name"), s(e, "reason"))));
+    println!("IP bans:    {}", names("ip_bans", &|e| format!("{} ({})", s(e, "ip"), s(e, "reason"))));
 }
 
 fn print_updates(u: &Value) {

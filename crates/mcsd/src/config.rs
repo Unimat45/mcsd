@@ -92,9 +92,18 @@ impl DaemonConfig {
         Ok(())
     }
 
+    /// Where the API listens: `MCSD_BIND` if set (Docker sets it), else
+    /// `bind`. The variable is never written to config.toml.
+    pub fn effective_bind(&self) -> String {
+        match std::env::var("MCSD_BIND") {
+            Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
+            _ => self.bind.clone(),
+        }
+    }
+
     /// URL a local client should use to reach the daemon.
     pub fn local_url(&self) -> String {
-        let bind = self.bind.replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]");
+        let bind = self.effective_bind().replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]");
         format!("http://{bind}")
     }
 }

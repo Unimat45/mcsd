@@ -32,6 +32,12 @@ web/           React dashboard (Vite + TanStack, embedded into the binary)
 - **Service install**: systemd (user or system), launchd, or Windows service.
 - **One port for every server**: a built-in proxy on 25565 sends each player
   to the right server by the hostname they typed (see below).
+- **Players**: whitelist, operators and bans (players and IPs) from the
+  dashboard's Players tab, plus kick/ban/op buttons for whoever is online.
+  Running servers get the real console commands, so changes apply at once.
+  Stopped servers get their JSON files edited, with player IDs looked up
+  from Mojang (or computed, in offline mode). CLI:
+  `mcsd players <name> [whitelist-add|ban|op|kick|... <player|ip>] [--reason]`.
 - **Updates**: the dashboard's Version tab shows when a newer Paper build or
   Fabric loader is out and installs it in one click (a running server is
   stopped and started again). Switching Minecraft versions warns before
@@ -61,6 +67,31 @@ mcsd service install            # start at boot (Windows: elevated prompt)
 ```
 
 To run a Forge/NeoForge/Purpur server, use `--kind custom --jar path/to/server.jar --version 1.21.1`.
+
+## Docker
+
+```sh
+docker compose up -d --build              # uses compose.yaml
+docker compose exec mcsd mcsd dashboard   # prints the login token
+docker compose exec mcsd mcsd ls          # any CLI command works the same way
+```
+
+The dashboard is on port 8765 and every Minecraft server is reachable on
+25565 through the proxy (`<server>.<your-domain>`, or
+`<server>.<ip>.nip.io`). Data (servers, worlds, downloaded Java) lives in the
+`mcsd-data` volume at `/data`.
+
+- **Stopping**: mcsd saves and stops every server on `docker stop`. Keep
+  `stop_grace_period: 2m` (or `docker run --stop-timeout 120`): Docker's
+  default of 10 seconds can kill a server with a big world mid-save.
+- **User**: the container runs as uid 1000, not root. A named volume just
+  works. With a bind mount (`./data:/data`), the folder must be writable by
+  uid 1000. With rootless Docker, use a named volume (uid 1000 in the
+  container isn't your user on the host).
+- **Without compose**: `docker build -t mcsd .`, then
+  `docker run -d --name mcsd --stop-timeout 120 -p 8765:8765 -p 25565:25565 -v mcsd-data:/data mcsd`.
+- `TZ` (e.g. `America/Toronto`) sets the time shown in server logs.
+  `MCSD_BIND` (default `0.0.0.0:8765` in the image) moves the dashboard.
 
 ## Data directory
 
@@ -203,6 +234,7 @@ take `?token=` instead.
 | GET/PATCH/DELETE | `/servers/{name}` | info / update / remove (`?delete_files=true`) |
 | POST | `/servers/{name}/start\|stop\|restart` | `?wait=false` returns immediately |
 | POST | `/servers/{name}/kill\|reinstall` | |
+| GET/POST | `/servers/{name}/players` | whitelist, ops, bans, online players / `{action, name?, ip?, reason?}` (`whitelist_add`, `op`, `ban`, `ban_ip`, `kick`, ...) |
 | GET | `/servers/{name}/updates` | installed build, newest build, newer Minecraft versions |
 | POST | `/servers/{name}/update` | `{version?}`: newest build of the current (or given) version; stops/restarts a running server |
 | POST | `/servers/{name}/command` | `{command}` |

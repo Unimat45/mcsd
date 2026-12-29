@@ -531,6 +531,17 @@ impl Manager {
         }
     }
 
+    pub fn players(&self, name: &str) -> Result<crate::players::PlayersView> {
+        let inst = self.get(name).context("no such server")?;
+        crate::players::view(&inst)
+    }
+
+    pub async fn player_action(&self, name: &str, action: crate::players::PlayerAction) -> Result<crate::players::PlayersView> {
+        let inst = self.get(name).context("no such server")?;
+        crate::players::apply(&inst, &self.ctx.http, &self.props_lock, action).await?;
+        crate::players::view(&inst)
+    }
+
     /// The server a player's connection goes to, from the hostname they typed.
     pub fn route(&self, host: &str) -> Option<Arc<Instance>> {
         let proxy = self.ctx.proxy()?;

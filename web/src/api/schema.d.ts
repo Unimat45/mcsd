@@ -164,6 +164,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{name}/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whitelist, operators, bans and who is online. */
+        get: operations["get_players"];
+        put?: never;
+        /**
+         * Change the whitelist, operators or bans, or kick a player. Running servers
+         *     get the console command (applied at once); stopped servers get their files
+         *     edited (applied on the next start). Returns the updated lists.
+         */
+        post: operations["player_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{name}/properties": {
         parameters: {
             query?: never;
@@ -344,6 +366,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Ban: {
+            /** @description "yyyy-MM-dd HH:mm:ss ±zzzz", as Minecraft writes it. */
+            created: string;
+            /** @description "forever" or a date. */
+            expires: string;
+            name: string;
+            reason: string;
+            /** @description Who banned them (a player name, "Server" or "mcsd"). */
+            source: string;
+            uuid: string;
+        };
         CommandBody: {
             command: string;
         };
@@ -376,6 +409,8 @@ export interface components {
             /** @description Defaults to the latest release for the kind. */
             version?: string | null;
         };
+        /** @enum {string} */
+        EditMode: "live" | "files" | "busy";
         /** @description Body of every error response. */
         ErrorBody: {
             error: string;
@@ -383,6 +418,13 @@ export interface components {
         Health: {
             ok: boolean;
             version: string;
+        };
+        IpBan: {
+            created: string;
+            expires: string;
+            ip: string;
+            reason: string;
+            source: string;
         };
         JavaInstallBody: {
             /** Format: int32 */
@@ -406,6 +448,46 @@ export interface components {
              * @description Unix epoch milliseconds.
              */
             ts: number;
+        };
+        Operator: {
+            /**
+             * Format: int32
+             * @description Permission level, 1-4 (4 = every command).
+             */
+            level: number;
+            name: string;
+            uuid: string;
+        };
+        Player: {
+            name: string;
+            uuid: string;
+        };
+        PlayerAction: {
+            action: components["schemas"]["PlayerActionKind"];
+            /** @description IP address (ban_ip / pardon_ip). */
+            ip?: string | null;
+            /** @description Player name (all actions except the on/off switches and IP bans). */
+            name?: string | null;
+            /** @description Shown to the player (ban, ban_ip, kick). */
+            reason?: string | null;
+        };
+        /** @enum {string} */
+        PlayerActionKind: "whitelist_add" | "whitelist_remove" | "whitelist_on" | "whitelist_off" | "enforce_on" | "enforce_off" | "op" | "deop" | "ban" | "pardon" | "ban_ip" | "pardon_ip" | "kick";
+        PlayersView: {
+            bans: components["schemas"]["Ban"][];
+            /** @description `enforce-whitelist`: turning the whitelist on kicks players who aren't on it. */
+            enforce_whitelist: boolean;
+            ip_bans: components["schemas"]["IpBan"][];
+            /** @description How changes are made right now. */
+            mode: components["schemas"]["EditMode"];
+            /** @description Players online now (running servers only). */
+            online: string[];
+            /** @description `online-mode` in server.properties: player IDs come from Mojang. */
+            online_mode: boolean;
+            ops: components["schemas"]["Operator"][];
+            whitelist: components["schemas"]["Player"][];
+            /** @description `white-list`: only listed players can join. */
+            whitelist_enabled: boolean;
         };
         PropertiesPatch: {
             remove?: string[];
@@ -971,6 +1053,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LogLine"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_players: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayersView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    player_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayersView"];
                 };
             };
             /** @description Error */

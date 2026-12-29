@@ -8,6 +8,7 @@ mod java;
 mod logbuf;
 mod manager;
 mod parse;
+mod players;
 mod paths;
 mod procutil;
 mod properties;

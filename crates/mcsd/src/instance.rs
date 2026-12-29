@@ -603,6 +603,11 @@ impl Instance {
         }
     }
 
+    /// Hold off start/stop/install while editing the server's files.
+    pub async fn lock_lifecycle(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.op.lock().await
+    }
+
     pub async fn send_command(&self, command: &str) -> Result<()> {
         let command = command.trim();
         if command.is_empty() {

@@ -30,7 +30,7 @@ pub async fn run(paths: Paths, bind_override: Option<String>, shutdown: impl Fut
     }
 
     let cfg = DaemonConfig::load_or_init(&paths)?;
-    let bind = bind_override.unwrap_or_else(|| cfg.bind.clone());
+    let bind = bind_override.unwrap_or_else(|| cfg.effective_bind());
     let http = download::http_client()?;
     let mgr = Manager::load(paths.clone(), http, cfg.proxy.clone()).await?;
 

@@ -450,6 +450,90 @@
         }
       }
     },
+    "/api/servers/{name}/players": {
+      "get": {
+        "summary": "Whitelist, operators, bans and who is online.",
+        "operationId": "get_players",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayersView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Change the whitelist, operators or bans, or kick a player. Running servers\nget the console command (applied at once); stopped servers get their files\nedited (applied on the next start). Returns the updated lists.",
+        "operationId": "player_action",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayersView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servers/{name}/properties": {
       "get": {
         "summary": "Read server.properties.",
@@ -958,6 +1042,40 @@
   },
   "components": {
     "schemas": {
+      "Ban": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid",
+          "reason",
+          "created",
+          "source",
+          "expires"
+        ],
+        "properties": {
+          "created": {
+            "type": "string",
+            "description": "\"yyyy-MM-dd HH:mm:ss ±zzzz\", as Minecraft writes it."
+          },
+          "expires": {
+            "type": "string",
+            "description": "\"forever\" or a date."
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "Who banned them (a player name, \"Server\" or \"mcsd\")."
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
       "CommandBody": {
         "type": "object",
         "required": [
@@ -1073,6 +1191,14 @@
           }
         }
       },
+      "EditMode": {
+        "type": "string",
+        "enum": [
+          "live",
+          "files",
+          "busy"
+        ]
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Body of every error response.",
@@ -1096,6 +1222,33 @@
             "type": "boolean"
           },
           "version": {
+            "type": "string"
+          }
+        }
+      },
+      "IpBan": {
+        "type": "object",
+        "required": [
+          "ip",
+          "reason",
+          "created",
+          "source",
+          "expires"
+        ],
+        "properties": {
+          "created": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
             "type": "string"
           }
         }
@@ -1163,6 +1316,156 @@
             "type": "integer",
             "format": "int64",
             "description": "Unix epoch milliseconds."
+          }
+        }
+      },
+      "Operator": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid",
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Permission level, 1-4 (4 = every command).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
+      "Player": {
+        "type": "object",
+        "required": [
+          "name",
+          "uuid"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          }
+        }
+      },
+      "PlayerAction": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PlayerActionKind"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IP address (ban_ip / pardon_ip)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Player name (all actions except the on/off switches and IP bans)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown to the player (ban, ban_ip, kick)."
+          }
+        }
+      },
+      "PlayerActionKind": {
+        "type": "string",
+        "enum": [
+          "whitelist_add",
+          "whitelist_remove",
+          "whitelist_on",
+          "whitelist_off",
+          "enforce_on",
+          "enforce_off",
+          "op",
+          "deop",
+          "ban",
+          "pardon",
+          "ban_ip",
+          "pardon_ip",
+          "kick"
+        ]
+      },
+      "PlayersView": {
+        "type": "object",
+        "required": [
+          "mode",
+          "online",
+          "online_mode",
+          "whitelist_enabled",
+          "enforce_whitelist",
+          "whitelist",
+          "ops",
+          "bans",
+          "ip_bans"
+        ],
+        "properties": {
+          "bans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ban"
+            }
+          },
+          "enforce_whitelist": {
+            "type": "boolean",
+            "description": "`enforce-whitelist`: turning the whitelist on kicks players who aren't on it."
+          },
+          "ip_bans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IpBan"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/EditMode",
+            "description": "How changes are made right now."
+          },
+          "online": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Players online now (running servers only)."
+          },
+          "online_mode": {
+            "type": "boolean",
+            "description": "`online-mode` in server.properties: player IDs come from Mojang."
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Operator"
+            }
+          },
+          "whitelist": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Player"
+            }
+          },
+          "whitelist_enabled": {
+            "type": "boolean",
+            "description": "`white-list`: only listed players can join."
           }
         }
       },

@@ -7,6 +7,7 @@ use crate::config::ProxyConfig;
 use crate::java::JavaRuntime;
 use crate::logbuf::{LogLine, Stream};
 use crate::manager::{CreateRequest, Manager, PropertiesEdit, PropertiesView, UpdateInfo, UpdateRequest};
+use crate::players::{PlayerAction, PlayersView};
 use crate::proxy::{self, ProxyStatus};
 use crate::registry::ServerKind;
 use crate::web;
@@ -72,6 +73,7 @@ fn api_routes(state: Option<&AppState>) -> OpenApiRouter<AppState> {
         .routes(routes!(kill_server))
         .routes(routes!(reinstall_server))
         .routes(routes!(server_updates))
+        .routes(routes!(get_players, player_action))
         .routes(routes!(update_server_jar))
         .routes(routes!(send_command))
         .routes(routes!(get_properties, patch_properties, put_properties))
@@ -356,6 +358,32 @@ async fn update_server_jar(
     // Give the stop/install a moment to show up in the status.
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     Ok(Json(inst.info()))
+}
+
+/// Whitelist, operators, bans and who is online.
+#[utoipa::path(
+    get, path = "/servers/{name}/players", params(("name" = String, Path, description = "Server name")),
+    responses((status = 200, body = PlayersView), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn get_players(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Json<PlayersView>> {
+    find(&s, &name)?;
+    Ok(Json(s.mgr.players(&name)?))
+}
+
+/// Change the whitelist, operators or bans, or kick a player. Running servers
+/// get the console command (applied at once); stopped servers get their files
+/// edited (applied on the next start). Returns the updated lists.
+#[utoipa::path(
+    post, path = "/servers/{name}/players", params(("name" = String, Path, description = "Server name")), request_body = PlayerAction,
+    responses((status = 200, body = PlayersView), (status = "default", description = "Error", body = ErrorBody))
+)]
+async fn player_action(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(action): Json<PlayerAction>,
+) -> ApiResult<Json<PlayersView>> {
+    find(&s, &name)?;
+    Ok(Json(s.mgr.player_action(&name, action).await?))
 }
 
 #[derive(Deserialize, ToSchema)]

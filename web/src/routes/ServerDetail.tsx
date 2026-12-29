@@ -6,16 +6,18 @@ import { ApiError, client, type ServerInfo, unwrap } from "~/api/client";
 import { cacheServer, serverQuery, systemQuery, updatesQuery } from "~/api/queries";
 import { Console } from "~/components/Console";
 import { JavaSelect } from "~/components/JavaSelect";
+import { PlayersPanel } from "~/components/PlayersPanel";
 import { PropertiesEditor } from "~/components/PropertiesEditor";
 import { ServerActions } from "~/components/ServerActions";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VersionPanel } from "~/components/VersionPanel";
 import { fmtMB, fmtUptime, isActive } from "~/lib/format";
 
-type Tab = "console" | "version" | "properties" | "settings";
+type Tab = "console" | "players" | "version" | "properties" | "settings";
 
 const tabs: { id: Tab; label: string }[] = [
     { id: "console", label: "Console" },
+    { id: "players", label: "Players" },
     { id: "version", label: "Version" },
     { id: "properties", label: "server.properties" },
     { id: "settings", label: "Settings" },
@@ -266,6 +268,8 @@ function ServerView({ name }: { name: string }) {
             <div className={tab === "console" ? "" : "hidden"}>
                 <Console name={name} active={isActive(server.status)} />
             </div>
+
+            {tab === "players" && <PlayersPanel server={server} />}
 
             {tab === "version" && <VersionPanel server={server} />}
 

@@ -37,6 +37,14 @@ export const updatesQuery = (name: string) =>
         retry: false,
     });
 
+/** Whitelist, operators, bans and who's online; polled so joins and console changes show up. */
+export const playersQuery = (name: string) =>
+    queryOptions({
+        queryKey: ["players", name],
+        queryFn: () => unwrap(client.GET("/api/servers/{name}/players", { params: { path: { name } } })),
+        refetchInterval: 3000,
+    });
+
 export const proxySettingsQuery = () =>
     queryOptions({
         queryKey: ["proxy-settings"],
